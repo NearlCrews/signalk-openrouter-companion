@@ -19,6 +19,10 @@ export type { RunOutcome } from './triggerContext.js';
 // the safe side of the guard by default.
 export const REPLAYABLE_TRIGGER_KINDS: ReadonlySet<TriggerKind> = new Set(['cron', 'put']);
 
+// Added below a report the model did not finish, so a reader of the log knows
+// the rest is missing rather than unsaid.
+const TRUNCATED_NOTE = '[The model reached its length limit, so this report is cut short.]';
+
 // One deferred trigger, held until the run it landed on settles.
 interface DeferredRun {
   analyzer: Analyzer;
@@ -36,6 +40,10 @@ export class TriggerRouter {
   // slot is what keeps the guard's spend bound intact: draining adds at most
   // one call per run it followed, and that call still passes canSpend().
   private readonly pending = new Map<string, DeferredRun>();
+  // The run keys whose last run failed, by analyzer. The analyzer's failure
+  // notice stands until every one of them has run again, because one bank's
+  // success says nothing about the alert another bank could not raise.
+  private readonly failing = new Map<AnalyzerId, Set<string>>();
 
   constructor(
     private analyzers: Analyzer[],
@@ -53,6 +61,20 @@ export class TriggerRouter {
     if (msg === this.lastStatus) return;
     this.lastStatus = msg;
     this.deps.setStatus?.(msg);
+  }
+
+  private recordFailure(a: Analyzer, key: string, err: unknown): void {
+    const keys = this.failing.get(a.id) ?? new Set<string>();
+    this.failing.set(a.id, keys.add(key));
+    this.lastStatus = null;
+    this.deps.setError?.(`${a.title} run failed: ${stringify(err)}`);
+  }
+
+  private recordSuccess(a: Analyzer, key: string): void {
+    const keys = this.failing.get(a.id);
+    if (!keys?.delete(key) || keys.size > 0) return;
+    this.failing.delete(a.id);
+    this.deps.publisher.clearFailure(a.id);
   }
 
   // Run every analyzer with a trigger matching this event: an engine stop, a
@@ -134,6 +156,10 @@ export class TriggerRouter {
     if (this.inFlight.has(key)) return this.deferOrSkip(a, ctx, key);
     this.inFlight.add(key);
     try {
+      if (await a.publishDirect?.(ctx, this.deps)) {
+        this.recordSuccess(a, key);
+        return 'reported';
+      }
       const input = await a.collectContext(ctx, this.deps);
       if (input == null) return 'no-input';
       // stop() aborts the lifecycle signal; bail before spending budget or
@@ -159,17 +185,23 @@ export class TriggerRouter {
         beforeRetry: (previous) => this.approveRetry(previous),
       });
       await this.deps.budget.recordUsage(result.usage);
+      // stop() may have run while the model was answering. It has cleared what
+      // this plugin had raised, so a report now would stand with nobody to
+      // clear it.
+      if (this.deps.signal?.aborted) return 'aborted';
       this.setStatus(this.deps.okStatus ?? 'Running');
       // Copied field by field to exactly the PublishRunMeta contract: the
       // client's usage also carries prompt and completion counts, which no
       // publisher or analyzer reads.
       const { totalTokens, cachedTokens, cost } = result.usage;
       const run = { model: result.model, usage: { totalTokens, cachedTokens, cost } };
+      const text = result.truncated ? `${result.text}\n\n${TRUNCATED_NOTE}` : result.text;
       if (a.publishOutput) {
-        await a.publishOutput(result.text, ctx, this.deps, run, input);
+        await a.publishOutput(text, ctx, this.deps, run, input);
       } else {
-        await this.deps.publisher.publishReport(a.id, ctx, result.text, undefined, run);
+        await this.deps.publisher.publishReport(a.id, ctx, text, undefined, run);
       }
+      this.recordSuccess(a, key);
       return 'reported';
     } catch (err) {
       // A shutdown that aborts mid-LLM-call or mid-backoff surfaces here as the
@@ -182,6 +214,7 @@ export class TriggerRouter {
         return 'aborted';
       }
       this.deps.logger.error(`${a.id}: ${stringify(err)}`);
+      this.recordFailure(a, key, err);
       await this.deps.publisher
         .publishFailure(a.id, ctx, err, { audible: a.failureAudible })
         .catch((e) =>

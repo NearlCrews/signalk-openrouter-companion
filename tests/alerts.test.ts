@@ -57,12 +57,12 @@ describe('AlertAnalyzer', () => {
     ]);
   });
 
-  it('omits event subscriptions not listed in config.triggers.events', () => {
+  it('listens for the recovery of every alert it can raise, and for nothing else unasked', () => {
     const a = new AlertAnalyzer(makeCfg({ events: ['low-soc-enter'] }));
     const subkinds = a.triggers
       .filter((t) => t.kind === 'battery-event')
       .map((t) => (t as { kind: 'battery-event'; subkind: string }).subkind);
-    expect(subkinds).toEqual(['low-soc-enter']);
+    expect(subkinds).toEqual(['low-soc-enter', 'low-soc-exit']);
   });
 
   it('collectContext returns null without a battery-event ctx', async () => {
@@ -162,6 +162,29 @@ describe('AlertAnalyzer', () => {
     expect(sent.length).toBeLessThanOrEqual(64);
     expect(sent.endsWith('…')).toBe(true);
     expect(sent.startsWith('House bank SoC dropped to 25%.')).toBe(true);
+  });
+
+  it('writes the recovery itself, and leaves every other event to the model', async () => {
+    const a = new AlertAnalyzer(makeCfg());
+    const { deps, mocks } = makeRouterDeps();
+    const fire = (batteryEvent: NonNullable<TriggerCtx['batteryEvent']>) =>
+      a.publishDirect(
+        { kind: 'battery-event', firedAt: new Date(), bankId: 'house', batteryEvent },
+        deps,
+      );
+    expect(await fire({ subkind: 'low-soc-enter', soc: 0.2 })).toBe(false);
+    expect(await a.publishDirect({ kind: 'put', firedAt: new Date() }, deps)).toBe(false);
+    expect(mocks.publishOnPath).not.toHaveBeenCalled();
+    expect(await fire({ subkind: 'low-soc-exit', soc: 0.45 })).toBe(true);
+    expect(await fire({ subkind: 'cell-imbalance-exit', imbalanceV: 0.01 })).toBe(true);
+    // The monitor reports 0 when the cells stopped reporting, which is not a
+    // measured balance.
+    expect(await fire({ subkind: 'cell-imbalance-exit', imbalanceV: 0 })).toBe(true);
+    expect(mocks.publishOnPath.mock.calls.map((c) => c[0])).toEqual([
+      'house state of charge recovered: 45%',
+      'house cell imbalance cleared: 0.01 V',
+      'house cell imbalance cleared',
+    ]);
   });
 
   it('publishOutput leaves short messages unchanged', async () => {

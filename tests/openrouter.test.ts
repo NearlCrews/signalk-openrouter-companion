@@ -367,6 +367,62 @@ describe('OpenRouterClient', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  // OpenRouter answers 200 before the provider has finished, so a failure after
+  // that point arrives inside the body, sometimes beside partial content.
+  it.each([
+    ['at the top level', { error: { code: 502, message: 'Provider returned error' } }],
+    [
+      'on the choice, beside partial content',
+      {
+        choices: [
+          { message: { content: 'Wind is' }, error: { code: 429, message: 'Rate limited' } },
+        ],
+      },
+    ],
+    [
+      'as a bare error finish',
+      { choices: [{ message: { content: 'Wind is' }, finish_reason: 'error' }] },
+    ],
+  ])('retries a transient failure reported inside a 200 %s', async (_where, body) => {
+    vi.useFakeTimers();
+    try {
+      fetchMock
+        .mockResolvedValueOnce(jsonResponse(200, body))
+        .mockResolvedValueOnce(
+          jsonResponse(200, { choices: [{ message: { content: 'Wind is easing.' } }] }),
+        );
+      const pending = makeClient().complete({ system: 's', user: 'u' });
+      await vi.runAllTimersAsync();
+      expect((await pending).text).toBe('Wind is easing.');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('throws at once on a terminal failure reported inside a 200', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(200, {
+        error: { code: 400, message: 'Context length exceeded' },
+        choices: [{ message: { content: 'Wind is' } }],
+      }),
+    );
+    await expect(makeClient().complete({ system: 's', user: 'u' })).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringContaining('Context length exceeded'),
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks a completion that stopped at the length limit', async () => {
+    const reply = (finish_reason: string) =>
+      jsonResponse(200, { choices: [{ message: { content: 'Wind is' }, finish_reason }] });
+    fetchMock.mockResolvedValueOnce(reply('length')).mockResolvedValueOnce(reply('stop'));
+    const c = makeClient();
+    expect((await c.complete({ system: 's', user: 'u' })).truncated).toBe(true);
+    expect((await c.complete({ system: 's', user: 'u' })).truncated).toBe(false);
+  });
+
   it('applies equal jitter to the backoff at the lower bound (random() = 0)', async () => {
     vi.useFakeTimers();
     fetchMock

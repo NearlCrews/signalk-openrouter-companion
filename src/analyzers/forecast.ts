@@ -301,7 +301,7 @@ export class ForecastAnalyzer implements Analyzer<ForecastInput> {
     const { grade, body, severityLineParsed } = parseForecast(text);
     if (!severityLineParsed) {
       deps.logger.debug(
-        'forecast: LLM reply had no valid SEVERITY line; outlook graded none (no alarm)',
+        'forecast: LLM reply had no valid SEVERITY line; it raises no alarm and clears none',
       );
     }
     const graded = resolveForecastState(grade, this.severityFloor);
@@ -323,6 +323,9 @@ export class ForecastAnalyzer implements Analyzer<ForecastInput> {
         // of the mapping, including the `normal` that clears a standing alarm
         // once the weather settles.
         audible: corroborated,
+        // Without a grade there is no evidence that the weather settled, so the
+        // reply must not clear a warning that is standing.
+        holdRaised: !severityLineParsed,
       },
     );
   }

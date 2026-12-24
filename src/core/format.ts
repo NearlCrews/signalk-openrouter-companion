@@ -54,6 +54,11 @@ export function fmtUnit(v: number | null | undefined, unit: string, opts: FmtOpt
   return `${v.toFixed(digits)} ${unit}`;
 }
 
+// A ratio as a whole percentage, for a headline a crew reads.
+export function fmtPercent(v: number | null | undefined): string {
+  return isFiniteValue(v) ? `${Math.round(v * 100)}%` : 'n/a';
+}
+
 export function fmtRatio(v: number | null | undefined, opts: FmtOpts = {}): string {
   const { digits = 3, nan = 'n/a' } = opts;
   if (!isFiniteValue(v)) return nan;

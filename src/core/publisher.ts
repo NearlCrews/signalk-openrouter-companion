@@ -59,6 +59,23 @@ const FAILURE_STATE: NotificationState = 'warn';
 
 const FAILURE_STATE_RANK = severityRank(FAILURE_STATE);
 
+// The state that tells a consumer an earlier alert is over.
+const RECOVERED_STATE: NotificationState = 'normal';
+
+// What a notification path carries now.
+interface Standing {
+  state: NotificationState;
+  alertId?: number;
+  // True for a failure notice, which no report stands behind.
+  failure: boolean;
+}
+
+function isRaised(standing: Standing | undefined): standing is Standing {
+  return (
+    standing !== undefined && standing.state !== 'nominal' && standing.state !== RECOVERED_STATE
+  );
+}
+
 // The chartplotter alert text. Analyzer reports lead with a short headline
 // line followed by the full narrative; this returns just that first line
 // (clamped at a word boundary), leaving the full text for the JSONL log.
@@ -105,7 +122,7 @@ interface PublishMeta {
 // server's plugin wrapper forwards the id and the delta and drops anything
 // after them.
 export class ReportPublisher {
-  // The state each notification path last carried from a successful report.
+  // What each notification path carries now.
   // A failure notice must not lower a standing non-nominal state on the same
   // path: `forecast` publishes its outlook and its failures both on
   // `notifications.openrouter-companion.forecast.report`, so a rate-limited
@@ -114,7 +131,7 @@ export class ReportPublisher {
   // a request failed. Held in memory only, which is enough: the plugin is the
   // sole writer of these paths, and a restart republishes before anything can
   // fail against a state this map has forgotten.
-  private readonly lastReportState = new Map<string, NotificationState>();
+  private readonly standing = new Map<string, Standing>();
 
   private readonly reportLog: ReportLog;
 
@@ -141,13 +158,13 @@ export class ReportPublisher {
     const reason = stringify(err);
     const message = `${analyzerId} report unavailable: ${reason}`;
     const path = notificationReportPath(analyzerId);
-    const standing = this.lastReportState.get(path);
-    if (standing !== undefined && severityRank(standing) > FAILURE_STATE_RANK) {
+    const standing = this.standing.get(path);
+    if (standing !== undefined && severityRank(standing.state) > FAILURE_STATE_RANK) {
       // A report on this path is standing at alarm or emergency. Leave it
       // alone: the weather has not changed because a call failed. The failure
       // is still recorded in the JSONL log the panel reads, and on the server
       // log, so the run is not silently forgotten.
-      this.cfg.app.error(`${analyzerId}: ${reason} (holding the standing ${standing})`);
+      this.cfg.app.error(`${analyzerId}: ${reason} (holding the standing ${standing.state})`);
     } else {
       this.cfg.app.handleMessage(
         this.cfg.pluginId,
@@ -161,12 +178,37 @@ export class ReportPublisher {
       // replaced. `warn` does not outrank itself, so a second failure
       // republishes rather than being held, and the next successful report
       // publishes the `normal` that clears this notice.
-      this.lastReportState.set(path, FAILURE_STATE);
+      this.standing.set(path, { state: FAILURE_STATE, failure: true });
     }
     await this.appendLog({
       ...this.buildEntry(message, { analyzerId, ctx }, now),
       failure: reason,
     });
+  }
+
+  // Clear the failure notice an analyzer left on its report path. A report on
+  // that path replaces the notice by itself; an analyzer that reports elsewhere
+  // (alerts reports per bank) would leave it standing for good.
+  clearFailure(analyzerId: string): void {
+    const path = notificationReportPath(analyzerId);
+    if (this.standing.get(path)?.failure) this.clear(path, `${analyzerId} report available again`);
+  }
+
+  // Clear every notification still raised. The plugin calls this as it stops:
+  // nothing maintains them afterwards, and the next start knows nothing of them.
+  clearRaised(): void {
+    for (const [path, standing] of this.standing) {
+      if (isRaised(standing)) this.clear(path, 'Cleared: the plugin stopped');
+    }
+  }
+
+  private clear(path: string, message: string): void {
+    const alertId = this.standing.get(path)?.alertId;
+    this.cfg.app.handleMessage(
+      this.cfg.pluginId,
+      this.makeDelta(message, RECOVERED_STATE, new Date(), path, { alertId, audible: false }),
+    );
+    this.standing.set(path, { state: RECOVERED_STATE, failure: false });
   }
 
   // `displayText` is what goes on the notification value (headline-clamped for
@@ -180,6 +222,8 @@ export class ReportPublisher {
   // analyzer publishes an outlook its own telemetry does not corroborate that
   // way, so a graded severity the sensors do not support stays readable
   // without beeping.
+  // `holdRaised` keeps whatever a report raised on the path and only logs the
+  // new text, for a report whose own severity could not be read.
   async publishOnPath(
     displayText: string,
     meta: PublishMeta,
@@ -189,9 +233,16 @@ export class ReportPublisher {
       alertId?: number;
       logText?: string;
       audible?: boolean;
+      holdRaised?: boolean;
     },
   ): Promise<void> {
     const now = new Date();
+    const entry = this.buildEntry(override.logText ?? displayText, meta, now);
+    const standing = this.standing.get(override.path);
+    if (override.holdRaised && isRaised(standing) && !standing.failure) {
+      await this.appendLog(entry);
+      return;
+    }
     const state = this.resolveRecovery(override.path, override.state);
     this.cfg.app.handleMessage(
       this.cfg.pluginId,
@@ -202,8 +253,8 @@ export class ReportPublisher {
         audible: override.audible ?? true,
       }),
     );
-    this.lastReportState.set(override.path, state);
-    await this.appendLog(this.buildEntry(override.logText ?? displayText, meta, now));
+    this.standing.set(override.path, { state, alertId: override.alertId, failure: false });
+    await this.appendLog(entry);
   }
 
   // Signal K separates `nominal` ("no action needed", and never alarmed) from
@@ -216,11 +267,7 @@ export class ReportPublisher {
   // a flag of its own. `normal` is itself the recovery, so the one after it is
   // a plain `nominal` again.
   private resolveRecovery(path: string, state: NotificationState): NotificationState {
-    if (state !== 'nominal') return state;
-    const standing = this.lastReportState.get(path);
-    return standing === undefined || standing === 'nominal' || standing === 'normal'
-      ? state
-      : 'normal';
+    return state === 'nominal' && isRaised(this.standing.get(path)) ? RECOVERED_STATE : state;
   }
 
   // Default state is 'nominal' (informational): per SK 1.8.2, 'nominal' is the

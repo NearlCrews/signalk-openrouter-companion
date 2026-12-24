@@ -3,7 +3,7 @@ import {
   resolveSystemPrompt,
   sanitizeProducerString,
 } from '../core/cfg.js';
-import { clampAtWord, compositeKey, fmtRatio, fmtUnit } from '../core/format.js';
+import { clampAtWord, compositeKey, fmtPercent, fmtRatio, fmtUnit } from '../core/format.js';
 import {
   alertIdFor,
   BATTERIES_PARENT_PATH,
@@ -54,7 +54,41 @@ const ALERT_ROUTING: Record<
   'cell-imbalance-exit': { kind: 'cellImbalance', state: 'normal' },
 };
 
+// The event that ends each alert.
+const RECOVERY_OF: Partial<Record<BatteryEventKind, BatteryEventKind>> = {
+  'low-soc-enter': 'low-soc-exit',
+  'cell-imbalance-enter': 'cell-imbalance-exit',
+};
+
+// The configured events plus the recovery of each one that raises an alert.
+// Without it, a configuration that selects only the crossing would raise an
+// audible alert that nothing ever clears.
+function withRecoveries(events: ReadonlyArray<string>): string[] {
+  const recoveries = events.flatMap((e) => (isBatteryEventKind(e) ? (RECOVERY_OF[e] ?? []) : []));
+  return [...new Set([...events, ...recoveries])];
+}
+
 export type AlertCfg = AnalyzerBaseCfg;
+
+// The recovery headline, or null for an event that raises an alert.
+function recoveryText(
+  bankId: string,
+  event: NonNullable<TriggerCtx['batteryEvent']>,
+): string | null {
+  const bank = sanitizeProducerString(bankId);
+  switch (event.subkind) {
+    case 'low-soc-exit':
+      return `${bank} state of charge recovered: ${fmtPercent(event.soc)}`;
+    case 'cell-imbalance-exit':
+      // The monitor also ends an imbalance when the cells stop reporting, and
+      // sends 0 for it. That is not a measurement, so it is not shown as one.
+      return event.imbalanceV
+        ? `${bank} cell imbalance cleared: ${fmtUnit(event.imbalanceV, 'V', { digits: 2 })}`
+        : `${bank} cell imbalance cleared`;
+    default:
+      return null;
+  }
+}
 
 // Built once at module load using the MAX_ALERT_MESSAGE_CHARS constant so
 // bumping the constant updates the prompt automatically. Custom overrides
@@ -90,7 +124,8 @@ export class AlertAnalyzer implements Analyzer<AlertInput> {
   private readonly systemPrompt: string;
 
   constructor(cfg: AlertCfg) {
-    this.triggers = buildTriggers(this.id, cfg.triggers, (sub) =>
+    const triggers = { ...cfg.triggers, events: withRecoveries(cfg.triggers.events) };
+    this.triggers = buildTriggers(this.id, triggers, (sub) =>
       isBatteryEventKind(sub) ? { kind: 'battery-event', subkind: sub } : null,
     );
     this.systemPrompt = resolveSystemPrompt(cfg.customSystemPrompt, ALERTS_DEFAULT_SYSTEM_PROMPT);
@@ -107,6 +142,17 @@ export class AlertAnalyzer implements Analyzer<AlertInput> {
     const subkind = ctx.batteryEvent?.subkind;
     if (!subkind || !ctx.bankId) return null;
     return compositeKey(ctx.bankId, ALERT_ROUTING[subkind].kind);
+  }
+
+  // A recovery clears a standing audible alert, so it must not depend on the
+  // model: with OpenRouter unreachable or the day's calls spent, the alert would
+  // otherwise sound until the bank happened to leave and re-enter the band.
+  async publishDirect(ctx: TriggerCtx, deps: AnalyzerDeps): Promise<boolean> {
+    if (!ctx.batteryEvent || !ctx.bankId) return false;
+    const text = recoveryText(ctx.bankId, ctx.batteryEvent);
+    if (text === null) return false;
+    await this.publishEvent(text, ctx.batteryEvent.subkind, ctx.bankId, ctx, deps);
+    return true;
   }
 
   async collectContext(ctx: TriggerCtx, deps: AnalyzerDeps): Promise<AlertInput | null> {
@@ -153,6 +199,17 @@ export class AlertAnalyzer implements Analyzer<AlertInput> {
       deps.logger.error('alerts.publishOutput: missing subkind or bankId; discarding result');
       return;
     }
+    await this.publishEvent(text, subkind, bankId, ctx, deps, run);
+  }
+
+  private async publishEvent(
+    text: string,
+    subkind: BatteryEventKind,
+    bankId: string,
+    ctx: TriggerCtx,
+    deps: AnalyzerDeps,
+    run?: PublishRunMeta,
+  ): Promise<void> {
     const { kind, state } = ALERT_ROUTING[subkind];
     const path = batteryAlertPath(bankId, kind);
     // Truncated headline for the chartplotter alert (PGN 126985); full LLM

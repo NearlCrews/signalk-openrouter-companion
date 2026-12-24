@@ -134,6 +134,26 @@ describe('plugin REST API', () => {
       expect(docOps).toEqual(registered);
     });
 
+    it('documents the request bodies and the failures of each route', () => {
+      const doc = getOpenApi() as {
+        paths: Record<string, Record<string, { requestBody?: object; responses: object }>>;
+      };
+      const statuses = (path: string, method: string) =>
+        Object.keys(doc.paths[path]?.[method]?.responses ?? {});
+      expect(statuses('/api/status', 'get')).toEqual(['200', '503']);
+      expect(statuses('/api/analyzers/{id}/fire', 'post')).toEqual([
+        '200',
+        '404',
+        '409',
+        '500',
+        '503',
+      ]);
+      expect(statuses('/api/influxdb/test', 'post')).toEqual(['200', '400', '502']);
+      expect(doc.paths['/api/influxdb/test']?.post?.requestBody).toBeDefined();
+      expect(doc.paths['/api/questdb/test']?.post?.requestBody).toBeDefined();
+      expect(doc.paths['/api/analyzers/{id}/fire']?.post?.requestBody).toBeUndefined();
+    });
+
     it('returns 503 from /api/status before plugin start', async () => {
       const plugin = createPlugin(app as never);
       const { router, routes } = makeRecordingRouter();

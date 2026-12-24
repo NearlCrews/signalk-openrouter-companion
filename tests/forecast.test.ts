@@ -544,6 +544,25 @@ describe('ForecastAnalyzer', () => {
       expect(v.message).toBe(text);
     });
 
+    it('leaves a standing warning alone when the reply carries no grade', async () => {
+      const publisher = makePublisher();
+      const a = new ForecastAnalyzer(makeCfg({ severityFloor: 'minor' }));
+      const reply = (text: string) =>
+        a.publishOutput?.(
+          text,
+          cronCtx,
+          makeAnalyzerDeps(app, makeBuffer(), { publisher }),
+          makeRunMeta(),
+          makeForecastInput(),
+        );
+      await reply('SEVERITY: severe\nDeepening low approaching.');
+      const raised = app.published.length;
+      await reply('Conditions look much the same.');
+      expect(app.published).toHaveLength(raised);
+      await reply('SEVERITY: none\nConditions settled.');
+      expect(firstNotificationValue(app.published.at(-1)?.delta).state).toBe('normal');
+    });
+
     it('forwards run-meta to publishOnPath', async () => {
       const a = new ForecastAnalyzer(makeCfg({ severityFloor: 'moderate' }));
       const { deps, mocks } = makeRouterDeps();

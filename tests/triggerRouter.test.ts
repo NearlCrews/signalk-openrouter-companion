@@ -627,4 +627,98 @@ describe('TriggerRouter', () => {
       'normal notifications.electrical.batteries.house.lowSoc',
     ]);
   });
+
+  // The two halves of one battery event, for the recovery and failure tests.
+  const batteryAlerts = () =>
+    new AlertAnalyzer({
+      triggers: {
+        cron: { enabled: false, pattern: '', timezone: '' },
+        put: { enabled: false },
+        events: ['low-soc-enter', 'low-soc-exit'],
+      },
+    });
+  const batteryCtx = (bankId: string, subkind: BatteryEventKind): TriggerCtx => ({
+    kind: 'battery-event',
+    firedAt: new Date(),
+    bankId,
+    batteryEvent: { subkind, soc: 0.45 },
+  });
+
+  it('clears a battery alert without the model, even with the budget spent', async () => {
+    const { router, mocks } = makeRouter([batteryAlerts()]);
+    mocks.canSpend.mockReturnValue(false);
+    mocks.complete.mockRejectedValue(new Error('offline'));
+    expect(await router.dispatch(batteryCtx('house', 'low-soc-exit'))).toEqual(['reported']);
+    expect(mocks.complete).not.toHaveBeenCalled();
+    expect(mocks.recordCall).not.toHaveBeenCalled();
+    expect(mocks.publishOnPath).toHaveBeenCalledTimes(1);
+    expect(mocks.publishOnPath.mock.calls[0]?.[2]).toMatchObject({
+      path: 'notifications.electrical.batteries.house.lowSoc',
+      state: 'normal',
+    });
+  });
+
+  it('clears the failure notice once every subject that failed has run again', async () => {
+    const { router, mocks } = makeRouter([batteryAlerts()]);
+    mocks.complete.mockRejectedValueOnce(new Error('offline'));
+    await router.dispatch(batteryCtx('house', 'low-soc-enter'));
+    expect(mocks.publishFailure).toHaveBeenCalledTimes(1);
+    // Another bank's success says nothing about the alert the house bank lost.
+    await router.dispatch(batteryCtx('console', 'low-soc-enter'));
+    expect(mocks.clearFailure).not.toHaveBeenCalled();
+    await router.dispatch(batteryCtx('house', 'low-soc-exit'));
+    expect(mocks.clearFailure).toHaveBeenCalledTimes(1);
+    expect(mocks.clearFailure).toHaveBeenCalledWith('alerts');
+  });
+
+  it('publishes nothing when the plugin stops while the model is answering', async () => {
+    const lifecycle = new AbortController();
+    const a = makeAnalyzer({ id: 'a', triggers: [{ kind: 'engine-stop' }] });
+    const { deps, mocks } = makeRouterDeps();
+    mocks.complete.mockImplementation(async () => {
+      lifecycle.abort();
+      return {
+        text: 'late',
+        model: 'stub',
+        usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2, cachedTokens: 0, cost: 0 },
+      };
+    });
+    const router = new TriggerRouter([a], { ...deps, signal: lifecycle.signal });
+    expect(await router.dispatch({ kind: 'engine-stop', firedAt: new Date() })).toEqual([
+      'aborted',
+    ]);
+    expect(a.publishOutput).not.toHaveBeenCalled();
+    // The call was made and billed, so its usage still counts.
+    expect(mocks.recordUsage).toHaveBeenCalledTimes(1);
+    expect(mocks.setStatus).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed run on the plugin status, and a later success clears it', async () => {
+    const a = makeAnalyzer({ id: 'a', title: 'Maintenance', triggers: [{ kind: 'engine-stop' }] });
+    const { deps, mocks } = makeRouterDeps({ okStatus: 'Running with 1 analyzer enabled' });
+    const router = new TriggerRouter([a], deps);
+    const ctx: TriggerCtx = { kind: 'engine-stop', firedAt: new Date() };
+    await router.dispatch(ctx);
+    mocks.complete.mockRejectedValueOnce(new Error('HTTP 401'));
+    await router.dispatch(ctx);
+    expect(mocks.setError).toHaveBeenCalledWith('Maintenance run failed: HTTP 401');
+    await router.dispatch(ctx);
+    expect(mocks.setStatus).toHaveBeenCalledTimes(2);
+    expect(mocks.setStatus).toHaveBeenLastCalledWith('Running with 1 analyzer enabled');
+  });
+
+  it('marks a report the model did not finish', async () => {
+    const a = makeAnalyzer({ id: 'a', triggers: [{ kind: 'engine-stop' }] });
+    const { router, mocks } = makeRouter([a]);
+    mocks.complete.mockResolvedValueOnce({
+      text: 'Engine ran for',
+      model: 'stub',
+      truncated: true,
+      usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0, cost: 0 },
+    });
+    await router.dispatch({ kind: 'engine-stop', firedAt: new Date() });
+    expect(
+      vi.mocked(a.publishOutput as NonNullable<Analyzer['publishOutput']>).mock.calls[0]?.[0],
+    ).toBe('Engine ran for\n\n[The model reached its length limit, so this report is cut short.]');
+  });
 });

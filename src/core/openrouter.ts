@@ -30,6 +30,8 @@ interface CompleteArgs {
 export interface CompleteResult {
   text: string;
   model: string;
+  // True when the model stopped at the length limit, so the text is cut short.
+  truncated?: boolean;
   usage: {
     promptTokens: number;
     completionTokens: number;
@@ -50,8 +52,8 @@ export class OpenRouterError extends Error {
   }
 }
 
-interface ApiResponse {
-  choices: { message: { content?: string }; finish_reason?: string }[];
+interface ApiResponse extends ApiErrorBody {
+  choices?: { message?: { content?: string }; finish_reason?: string; error?: ApiError }[];
   model?: string;
   usage?: {
     prompt_tokens?: number;
@@ -70,8 +72,14 @@ interface ApiErrorMetadata {
   [key: string]: unknown;
 }
 
+interface ApiError {
+  code?: unknown;
+  message?: string;
+  metadata?: ApiErrorMetadata;
+}
+
 interface ApiErrorBody {
-  error?: { code?: number; message?: string; metadata?: ApiErrorMetadata };
+  error?: ApiError;
 }
 
 // Statuses worth a retry on the status alone: rate limiting and gateway/server
@@ -89,6 +97,10 @@ const TRANSIENT_STATUSES = new Set([429, 500, 502, 504]);
 // descriptive routing message reaches the failure report.
 const SERVICE_UNAVAILABLE_STATUS = 503;
 const PROVIDER_OVERLOADED_ERROR_TYPE = 'provider_overloaded';
+
+// The status assumed for a failure inside a 200 that names none: the provider
+// broke while answering, which is what 502 stands for.
+const PROVIDER_FAILED_STATUS = 502;
 
 // Second sentence of a terminal 503 message, so the failure notification, the
 // JSONL log, and the server log all point the operator at the settings that
@@ -230,10 +242,15 @@ export class OpenRouterClient {
         // payload: same transient treatment as a failed fetch.
         return transportRetry(args, err);
       }
+      const failure = failureInside(body);
+      if (failure) {
+        const status = typeof failure.code === 'number' ? failure.code : PROVIDER_FAILED_STATUS;
+        return failedAttempt(status, failure, null);
+      }
       const choice = body.choices?.[0];
       const text = choice?.message?.content ?? '';
       if (text.trim() === '') {
-        // Surface finish_reason (e.g. 'error', 'content_filter') so an empty
+        // Surface finish_reason (e.g. 'length', 'content_filter') so an empty
         // 200 is diagnosable rather than an opaque "empty completion".
         const reason = choice?.finish_reason ? ` (finish_reason: ${choice.finish_reason})` : '';
         throw new OpenRouterError(200, `empty completion${reason}`, body);
@@ -244,6 +261,7 @@ export class OpenRouterClient {
         result: {
           text,
           model: body.model ?? this.cfg.model,
+          truncated: choice?.finish_reason === 'length',
           usage: {
             promptTokens: u.prompt_tokens ?? 0,
             completionTokens: u.completion_tokens ?? 0,
@@ -256,22 +274,44 @@ export class OpenRouterClient {
     }
 
     const errBody = await safeJson(res);
-    const message = errBody?.error?.message ?? `HTTP ${res.status}`;
-    const metadata = errBody?.error?.metadata;
-    const errorType = typeof metadata?.error_type === 'string' ? metadata.error_type : undefined;
-    if (isTransient(res.status, errorType)) {
-      return {
-        kind: 'retry',
-        error: new OpenRouterError(res.status, message, metadata),
-        retryAfterMs: parseRetryAfter(res.headers.get('retry-after')),
-        timedOut: false,
-      };
-    }
-    throw new OpenRouterError(res.status, terminalMessage(res.status, message), metadata);
+    return failedAttempt(
+      res.status,
+      errBody?.error ?? {},
+      parseRetryAfter(res.headers.get('retry-after')),
+    );
   }
 }
 
-// Whether a non-200 status is worth another attempt. 503 depends on the body:
+// The failure a 200 carries, or null when the completion is sound. OpenRouter
+// has already answered 200 when a provider fails partway, so the error sits at
+// the top level or on the choice, sometimes beside the text written so far.
+function failureInside(body: ApiResponse): ApiError | null {
+  const choice = body.choices?.[0];
+  const error = body.error ?? choice?.error;
+  if (error) return error;
+  return choice?.finish_reason === 'error'
+    ? { message: 'the provider failed while answering' }
+    : null;
+}
+
+// One failed attempt: a retry signal when the failure is worth another try, and
+// a throw when it is not. Neither kind is billed, so the retry is free.
+function failedAttempt(status: number, failure: ApiError, retryAfterMs: number | null): Attempt {
+  const { metadata } = failure;
+  const message = failure.message ?? `HTTP ${status}`;
+  const errorType = typeof metadata?.error_type === 'string' ? metadata.error_type : undefined;
+  if (!isTransient(status, errorType)) {
+    throw new OpenRouterError(status, terminalMessage(status, message), metadata);
+  }
+  return {
+    kind: 'retry',
+    error: new OpenRouterError(status, message, metadata),
+    retryAfterMs,
+    timedOut: false,
+  };
+}
+
+// Whether a failure is worth another attempt. 503 depends on the body:
 // only an overloaded provider is transient, and a missing or different
 // error_type means a routing problem that retrying cannot fix.
 function isTransient(status: number, errorType: string | undefined): boolean {

@@ -209,7 +209,11 @@ describe('integration: engine session -> report', () => {
     const entry = await lastLogEntry(dir);
     expect(entry.analyzer).toBe('alerts');
 
+    // Nothing maintains the alert once the plugin is off, so stop() clears it.
     await plugin.stop();
+    const last = firstNotificationValue(app.published.at(-1)?.delta);
+    expect(last.path).toBe('notifications.electrical.batteries.house.lowSoc');
+    expect(last.state).toBe('normal');
   });
 
   it('raises a battery alert while the history probe is still outstanding', async () => {

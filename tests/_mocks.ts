@@ -271,11 +271,13 @@ export interface RouterDepsMocks {
   publishReport: Spy;
   publishFailure: Spy;
   publishOnPath: Spy;
+  clearFailure: Spy;
   canSpend: Spy;
   recordCall: Spy;
   recordUsage: Spy;
   complete: Spy;
   setStatus: Spy;
+  setError: Spy;
   debug: Spy;
   error: Spy;
   getSelfPath: Spy;
@@ -288,6 +290,7 @@ export function makeRouterDeps(
     publishReport: vi.fn().mockResolvedValue(undefined),
     publishFailure: vi.fn().mockResolvedValue(undefined),
     publishOnPath: vi.fn().mockResolvedValue(undefined),
+    clearFailure: vi.fn(),
     canSpend: vi.fn().mockReturnValue(true),
     recordCall: vi.fn().mockResolvedValue(undefined),
     recordUsage: vi.fn().mockResolvedValue(undefined),
@@ -299,6 +302,7 @@ export function makeRouterDeps(
       },
     ),
     setStatus: vi.fn(),
+    setError: vi.fn(),
     debug: vi.fn(),
     error: vi.fn(),
     getSelfPath: vi.fn(),
@@ -311,6 +315,7 @@ export function makeRouterDeps(
       publishReport: mocks.publishReport,
       publishFailure: mocks.publishFailure,
       publishOnPath: mocks.publishOnPath,
+      clearFailure: mocks.clearFailure,
     } as unknown as AnalyzerDeps['publisher'],
     budget: {
       canSpend: mocks.canSpend,
@@ -320,6 +325,7 @@ export function makeRouterDeps(
     llm: { complete: mocks.complete } as unknown as AnalyzerDeps['llm'],
     logger: new Logger({ debug: mocks.debug, error: mocks.error }),
     setStatus: mocks.setStatus,
+    setError: mocks.setError,
     okStatus: overrides.okStatus,
   };
   return { deps, mocks };

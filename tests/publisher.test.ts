@@ -270,6 +270,70 @@ describe('ReportPublisher', () => {
     expect(states).toEqual(['alert', 'warn', 'warn']);
   });
 
+  it('clears a failure notice left on a path the analyzer never reports on', async () => {
+    // alerts reports per bank and fails on its report path, so no later report
+    // of its own ever replaces the notice.
+    const ctx = { kind: 'battery-event' as const, firedAt: new Date('2026-05-10T10:00:00Z') };
+    await publisher.publishFailure('alerts', ctx, new Error('offline'), { audible: true });
+    publisher.clearFailure('alerts');
+    publisher.clearFailure('alerts');
+    const values = app.published.map((p) => firstNotificationValue(p.delta));
+    expect(values.map((v) => v.state)).toEqual(['warn', 'normal']);
+    expect(values[1]?.method).toEqual(['visual']);
+  });
+
+  it('has no failure notice to clear once a report has replaced it or an alarm held it off', async () => {
+    const ctx = { kind: 'cron' as const, firedAt: new Date('2026-05-10T10:00:00Z') };
+    const path = 'notifications.openrouter-companion.forecast.report';
+    const alarm = () =>
+      publisher.publishOnPath('Gale', { analyzerId: 'forecast', ctx }, { path, state: 'alarm' });
+    await publisher.publishFailure('forecast', ctx, new Error('HTTP 429'));
+    await alarm();
+    publisher.clearFailure('forecast');
+    await publisher.publishFailure('forecast', ctx, new Error('HTTP 429'));
+    publisher.clearFailure('forecast');
+    const states = app.published.map((p) => firstNotificationValue(p.delta).state);
+    expect(states).toEqual(['warn', 'alarm']);
+  });
+
+  it('keeps a raised report standing when the new one could not be graded', async () => {
+    const ctx = { kind: 'cron' as const, firedAt: new Date('2026-05-10T10:00:00Z') };
+    const path = 'notifications.openrouter-companion.forecast.report';
+    const meta = { analyzerId: 'forecast', ctx };
+    await publisher.publishOnPath('Wind building', meta, { path, state: 'warn' });
+    await publisher.publishOnPath('No grade', meta, { path, state: 'nominal', holdRaised: true });
+    expect(app.published).toHaveLength(1);
+    // The text is still kept where the panel reads it.
+    expect((await readFile(logPath, 'utf-8')).trim().split('\n')).toHaveLength(2);
+    // A failure notice is not a report, so an ungraded report may replace it.
+    await publisher.publishOnPath('Settled', meta, { path, state: 'nominal' });
+    await publisher.publishFailure('forecast', ctx, new Error('HTTP 429'));
+    await publisher.publishOnPath('No grade', meta, { path, state: 'nominal', holdRaised: true });
+    const states = app.published.map((p) => firstNotificationValue(p.delta).state);
+    expect(states).toEqual(['warn', 'normal', 'warn', 'normal']);
+  });
+
+  it('clears everything still raised, and only that, when the plugin stops', async () => {
+    const ctx = { kind: 'cron' as const, firedAt: new Date('2026-05-10T10:00:00Z') };
+    const bank = 'notifications.electrical.batteries.house.lowSoc';
+    await publisher.publishOnPath(
+      'House SoC 18%',
+      { analyzerId: 'alerts', ctx },
+      { path: bank, state: 'alert', alertId: 4242 },
+    );
+    await publisher.publishReport('health', ctx, 'All good');
+    publisher.clearRaised();
+    publisher.clearRaised();
+    expect(app.published).toHaveLength(3);
+    const last = app.published[2]?.delta as {
+      updates: Array<{ values: Array<{ path: string; value: Record<string, unknown> }> }>;
+    };
+    expect(last.updates[0]?.values[0]?.path).toBe(bank);
+    // The alert id is what lets the NMEA 2000 bridge match the recovery to the
+    // alert it raised.
+    expect(last.updates[0]?.values[0]?.value).toMatchObject({ state: 'normal', alertId: 4242 });
+  });
+
   it('rotates the report log once it passes its size bound', async () => {
     // Nothing else trims the log and the reports route reads the whole file, so
     // an unbounded log costs both disk and an admin request proportional to the

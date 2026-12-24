@@ -39,6 +39,8 @@ export interface AnalyzerDeps {
   logger: import('../core/logger.js').Logger;
   app: Pick<import('../core/app.js').PluginApp, 'getSelfPath' | 'selfContext'>;
   setStatus?: (msg: string) => void;
+  // Shows a failed run on the plugin's status line until a later run succeeds.
+  setError?: (msg: string) => void;
   // The "all healthy" status string the router uses when recovering from a
   // budget-exhausted state. index.ts populates with the analyzer-count aware
   // banner so recovery matches the startup message.
@@ -74,6 +76,11 @@ export interface Analyzer<I extends AnalysisInput = AnalysisInput> {
   // order. Return null, or omit the method, when every run of the analyzer
   // acts on the same subject and one run at a time is correct.
   runKey?(ctx: TriggerCtx): string | null;
+  // Optional. Publishes what this trigger calls for without the model and
+  // returns true, or returns false to run the analyzer as usual. It runs before
+  // the budget check, so it is where a message that must always go out belongs:
+  // `alerts` clears a battery alert here.
+  publishDirect?(ctx: TriggerCtx, deps: AnalyzerDeps): Promise<boolean>;
   collectContext(ctx: TriggerCtx, deps: AnalyzerDeps): Promise<I | null>;
   buildPrompt(input: I): PromptPair;
   // Optional. When omitted, the TriggerRouter publishes via

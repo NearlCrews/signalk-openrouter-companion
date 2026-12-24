@@ -259,9 +259,10 @@ uncorroborated grade is capped at `alert` and published visual only.
 > shared daily budget (Maximum calls per day) is not yet exhausted. If the
 > budget is spent, or OpenRouter is unreachable, a crossing may not raise
 > a notification at the helm. The underlying detection still runs, but the
-> operator-facing alarm depends on a cloud call. Do not rely on this as
-> your sole battery safety alarm: pair it with a hardware or BMS alarm,
-> and set the daily budget high enough to cover your expected crossings.
+> operator-facing alarm depends on a cloud call. A recovery needs no call, so
+> it always clears the alert. Do not rely on this as your sole battery safety
+> alarm: pair it with a hardware or BMS alarm, and set the daily budget high
+> enough to cover your expected crossings.
 
 ## Documentation
 

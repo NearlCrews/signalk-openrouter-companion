@@ -105,6 +105,8 @@ export default function createPlugin(app: PluginApp): {
   // via the getRouter callback; stop() nulls it so a PUT after stop() cannot
   // reach a router from a dead start() and charge the budget.
   let activeRouter: TriggerRouter | null = null;
+  // The live publisher, so stop() can clear what it raised.
+  let activePublisher: ReportPublisher | null = null;
   // Resolved when a start()'s deferred init settles. Replaced on every
   // start() so a restart hands out a fresh promise; each start() owns its own
   // resolver (a module-scoped resolver would let a stale start() resolve a
@@ -140,6 +142,8 @@ export default function createPlugin(app: PluginApp): {
     intervalHandles.length = 0;
     runtime = null;
     activeRouter = null;
+    activePublisher?.clearRaised();
+    activePublisher = null;
   };
 
   return {
@@ -263,6 +267,7 @@ export default function createPlugin(app: PluginApp): {
           pluginId: PLUGIN_ID,
           logPath,
         });
+        activePublisher = publisher;
 
         const analyzers: Analyzer[] = [];
         for (const id of ANALYZER_IDS) {
@@ -324,6 +329,7 @@ export default function createPlugin(app: PluginApp): {
               logger,
               app,
               setStatus: (m) => app.setPluginStatus(m),
+              setError: (m) => app.setPluginError(m),
               okStatus: runningStatus(analyzers.length),
               signal: lifecycle.signal,
             });

@@ -304,6 +304,11 @@ interface ApiRoute {
   // OpenAPI parameters beyond the ':id' path parameter derived from `path`
   // (the reports route's `limit` query).
   extraParameters?: ReadonlyArray<object>;
+  // The JSON body, as OpenAPI schema properties. Every property is optional: a
+  // route falls back to the saved configuration for what is left out.
+  bodyProperties?: Readonly<Record<string, object>>;
+  // The failure statuses the handler answers with.
+  failures?: ReadonlyArray<FailureStatus>;
   handler: (getRuntime: () => PluginRuntime | null) => RouteHandler;
 }
 
@@ -315,13 +320,45 @@ const ID_PATH_PARAM = {
   schema: { type: 'string' },
 } as const;
 
-const OK_RESPONSE = { '200': { description: 'OK' } } as const;
+// Every route answers with the same envelope, so one schema per outcome covers
+// them all.
+const OK_RESPONSE = {
+  description: 'OK',
+  content: {
+    'application/json': {
+      schema: { type: 'object', required: ['ok'], properties: { ok: { type: 'boolean' } } },
+    },
+  },
+} as const;
+
+const FAILURE_DESCRIPTIONS = {
+  400: 'The request is missing a value or holds an unusable one.',
+  404: 'No analyzer has this id.',
+  409: 'The analyzer is not enabled.',
+  429: 'A test just ran. Wait a few seconds.',
+  500: 'The run, the request, or the read failed.',
+  502: 'The upstream service is unreachable or answered with an error.',
+  503: 'The plugin is not started.',
+} as const;
+
+type FailureStatus = keyof typeof FAILURE_DESCRIPTIONS;
+
+const FAILURE_CONTENT = {
+  'application/json': {
+    schema: {
+      type: 'object',
+      required: ['ok', 'error'],
+      properties: { ok: { type: 'boolean', enum: [false] }, error: { type: 'string' } },
+    },
+  },
+} as const;
 
 const API_ROUTES: ReadonlyArray<ApiRoute> = [
   {
     method: 'get',
     path: '/api/status',
     summary: 'Plugin, budget, and analyzer status snapshot.',
+    failures: [503],
     handler: (getRuntime) => (_req, res) => {
       const rt = requireRuntime(getRuntime, res);
       if (!rt) return;
@@ -337,7 +374,9 @@ const API_ROUTES: ReadonlyArray<ApiRoute> = [
     // that. A small per-call cap is not the fix: it returns an empty completion
     // with finish_reason 'length' on a reasoning model, breaking the button for
     // exactly the models an operator is most likely to be testing.
-    summary: 'Send a minimal completion request to verify the saved key.',
+    summary:
+      'Send a minimal completion request to verify the saved key. An error status from OpenRouter is passed through.',
+    failures: [429, 500, 503],
     handler: (getRuntime) => async (_req, res) => {
       const rt = requireRuntime(getRuntime, res);
       if (!rt) return;
@@ -375,6 +414,7 @@ const API_ROUTES: ReadonlyArray<ApiRoute> = [
     method: 'post',
     path: '/api/analyzers/:id/fire',
     summary: 'Run one analyzer immediately, bypassing its triggers.',
+    failures: [404, 409, 500, 503],
     handler: (getRuntime) => async (req, res) => {
       const id = requireAnalyzerId(req, res);
       if (!id) return;
@@ -404,6 +444,7 @@ const API_ROUTES: ReadonlyArray<ApiRoute> = [
     method: 'get',
     path: '/api/analyzers/:id/prompt',
     summary: "An analyzer's default and current system prompt.",
+    failures: [404],
     handler: (getRuntime) => (req, res) => {
       const id = requireAnalyzerId(req, res);
       if (!id) return;
@@ -428,6 +469,7 @@ const API_ROUTES: ReadonlyArray<ApiRoute> = [
     method: 'get',
     path: '/api/openrouter/models',
     summary: 'List the available OpenRouter models.',
+    failures: [502],
     handler: (getRuntime) => async (_req, res) => {
       // No runtime gate: the model list is fetched from OpenRouter independently
       // of plugin state, so the picker populates before the plugin starts, the
@@ -445,6 +487,8 @@ const API_ROUTES: ReadonlyArray<ApiRoute> = [
     method: 'post',
     path: '/api/questdb/test',
     summary: 'Probe a QuestDB URL for reachability.',
+    bodyProperties: { url: { type: 'string' } },
+    failures: [400, 502],
     handler: (getRuntime) => async (req, res) => {
       const body = (req.body ?? {}) as { url?: string };
       const rt = getRuntime();
@@ -476,6 +520,14 @@ const API_ROUTES: ReadonlyArray<ApiRoute> = [
     method: 'post',
     path: '/api/influxdb/test',
     summary: 'Probe an InfluxDB v1-compatible query API for reachability.',
+    bodyProperties: {
+      url: { type: 'string' },
+      database: { type: 'string' },
+      version: { type: 'string', enum: ['1', '2'] },
+      username: { type: 'string' },
+      password: { type: 'string', format: 'password' },
+    },
+    failures: [400, 502],
     handler: (getRuntime) => async (req, res) => {
       const body = (req.body ?? {}) as Partial<PluginOptions['history']['influxdb']>;
       const rt = getRuntime();
@@ -525,6 +577,7 @@ const API_ROUTES: ReadonlyArray<ApiRoute> = [
     method: 'get',
     path: '/api/analyzers/:id/reports',
     summary: "Recent entries from an analyzer's report history.",
+    failures: [404, 500, 503],
     extraParameters: [
       {
         name: 'limit',
@@ -575,7 +628,27 @@ function buildOpenApiPaths(): Record<string, Record<string, object>> {
       [r.method]: {
         summary: r.summary,
         ...(parameters.length > 0 ? { parameters } : {}),
-        responses: OK_RESPONSE,
+        ...(r.bodyProperties
+          ? {
+              requestBody: {
+                required: false,
+                content: {
+                  'application/json': {
+                    schema: { type: 'object', properties: r.bodyProperties },
+                  },
+                },
+              },
+            }
+          : {}),
+        responses: {
+          200: OK_RESPONSE,
+          ...Object.fromEntries(
+            (r.failures ?? []).map((status) => [
+              status,
+              { description: FAILURE_DESCRIPTIONS[status], content: FAILURE_CONTENT },
+            ]),
+          ),
+        },
       },
     };
   }
