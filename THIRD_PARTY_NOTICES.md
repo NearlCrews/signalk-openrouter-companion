@@ -1,6 +1,6 @@
 # Third-party notices
 
-<!-- generated-for-signalk-nearlcrews-ui:0.14.2 -->
+<!-- generated-for-signalk-nearlcrews-ui:0.15.0 -->
 
 This file is generated. Run `npm run licenses` to regenerate it after any
 change to either bundle's dependency tree, and `npm run package:check` to
@@ -24,7 +24,7 @@ License: MIT
 ```text
 The MIT License (MIT)
 
-Copyright (c) 2015-2021 Hexagon <github.com/Hexagon>
+Copyright (c) 2015-2026 Hexagon <github.com/Hexagon>
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

@@ -8,9 +8,9 @@ const EXPECTED_UI_VERSION = packageJson.devDependencies['signalk-nearlcrews-ui']
 // The action bar's two fixtures, named once: a change to the bar's test hook is
 // then a change to these two lines rather than to four scattered ones.
 const saveButton = (page: Page) =>
-  page.locator('[data-panel-action-bar]').locator('button', { hasText: 'Save configuration' });
+  page.locator('[data-snui-action-bar]').locator('button', { hasText: 'Save configuration' });
 const saveStatus = (page: Page) =>
-  page.locator('[data-panel-action-bar] [data-snui-action-bar-status]');
+  page.locator('[data-snui-action-bar] [data-snui-action-bar-status]');
 
 // The shell mounts its polite region before the panel's own content, so it is
 // the first status region in the panel. Every announcement this panel makes
@@ -40,7 +40,7 @@ test('loads the production remote and completes the save flow', async ({ page })
   const panelRoot = page.locator('[data-snui-root]');
   await expect(panelRoot).toHaveAttribute('data-snui-version', EXPECTED_UI_VERSION);
   await expect(panelRoot).not.toHaveAttribute('data-snui-theme');
-  await expect(page.locator('[data-panel-action-bar]')).toHaveAttribute(
+  await expect(page.locator('[data-snui-action-bar]')).toHaveAttribute(
     'data-snui-sticky',
     'viewport-bottom',
   );
@@ -436,7 +436,7 @@ function measurePointerTargets(page: Page): Promise<{
   undersized: string[];
   blocked: string[];
 }> {
-  return page.evaluate(() => {
+  return page.evaluate(async () => {
     const root = document.body;
     const SELECTOR =
       'button, a[href], input:not([type="hidden"]), select, textarea, [role="checkbox"], [role="radio"], [role="switch"]';
@@ -446,6 +446,11 @@ function measurePointerTargets(page: Page): Promise<{
     const undersized: string[] = [];
     const blocked: string[] = [];
     let measured = 0;
+
+    const settleViewport = (): Promise<void> =>
+      new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      });
 
     // Only the two failure branches need a control's name, and building one
     // walks its text subtree, so it stays off the happy path.
@@ -458,7 +463,11 @@ function measurePointerTargets(page: Page): Promise<{
       if (!(element instanceof HTMLElement)) continue;
       // A user scrolls a control into view before pressing it, so measure it
       // the same way rather than judging whatever happens to be on screen.
+      // When the scroll moves the page, let viewport-docked chrome settle on
+      // the next frame before sampling hit targets.
+      const beforeScrollY = window.scrollY;
       element.scrollIntoView({ block: 'center', behavior: 'instant' });
+      if (window.scrollY !== beforeScrollY) await settleViewport();
       const rect = element.getBoundingClientRect();
       if (rect.width === 0 && rect.height === 0) continue;
       const style = getComputedStyle(element);

@@ -11,7 +11,6 @@ import {
 } from 'signalk-nearlcrews-ui';
 import type { AnalyzerUiState } from '../types.js';
 import { isPromptOverride } from '../utils.js';
-import { useControlHint } from './ControlHint.js';
 
 interface Props {
   analyzerId: string;
@@ -33,10 +32,6 @@ export function PromptDrawer({
   // The panel announces this drawer's load and failure through the shell's own
   // region, so nothing here is a live region: every element below mounts
   // together with the text it carries.
-  const { hintId: resetHintId, hint: resetHint } = useControlHint(
-    'This analyzer is already using the built-in default, so there is nothing to reset.',
-  );
-
   if (!ui.promptLoaded) {
     return (
       <Card>
@@ -76,13 +71,13 @@ export function PromptDrawer({
             onChange={(event) => onChange(analyzerId, event.target.value)}
           />
         </LabeledField>
-        {!isOverride ? resetHint : null}
-        <Cluster gap={2} justify="end">
+        <Cluster gap={2} justify="end" align="start">
           <Button
             // aria-disabled rather than disabled: the control keeps focus, so
-            // the description above reaches a keyboard user who lands on it.
+            // the visible reason reaches keyboard and touch users alike.
             ariaDisabled={!isOverride}
-            aria-describedby={isOverride ? undefined : resetHintId}
+            disabledReason="This analyzer is already using the built-in default, so there is nothing to reset."
+            disabledReasonVisibility="visible"
             onClick={() => onReset(analyzerId)}
           >
             Reset to default

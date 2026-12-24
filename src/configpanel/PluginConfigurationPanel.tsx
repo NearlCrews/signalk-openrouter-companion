@@ -10,6 +10,7 @@ import {
   Section,
   Stack,
   usePanelAnnouncer,
+  useResetDrafts,
   useUnsavedChangesGuard,
 } from 'signalk-nearlcrews-ui';
 import { EmptyState, SaveActionBar } from 'signalk-nearlcrews-ui/composites';
@@ -25,7 +26,6 @@ import { useOpenSections } from './hooks/useOpenSections.js';
 import { useProbe } from './hooks/useProbe.js';
 import { useSaveLifecycle } from './hooks/useSaveLifecycle.js';
 import { useStatus } from './hooks/useStatus.js';
-import styles from './panel.module.css';
 import type { AnalyzerUiState, HistoryTestResult, PanelConfig, TestResult } from './types.js';
 import { HISTORY_URL_RULE, historyValidity, isPromptOverride } from './utils.js';
 
@@ -67,7 +67,7 @@ function severityFloorFor(saved: string | undefined): string {
 // again".
 export default function PluginConfigurationPanel(props: Props): ReactElement {
   return (
-    <PanelShell className={styles.shell} themeToggle="end">
+    <PanelShell themeToggle="end">
       <PanelContent {...props} />
     </PanelShell>
   );
@@ -80,6 +80,7 @@ function PanelContent({ configuration, save }: Props): ReactElement {
   // Nothing in this panel mounts a region of its own; every status change is
   // spoken from the point its result arrives.
   const announce = usePanelAnnouncer();
+  const resetDrafts = useResetDrafts();
   const { status, statusError, stale, lastSuccessAt } = useStatus();
   const {
     cfg,
@@ -279,6 +280,7 @@ function PanelContent({ configuration, save }: Props): ReactElement {
     setDiscardConfirmOpen(false);
     setValidationTarget(null);
     discardConfiguration();
+    resetDrafts();
   };
 
   const analyzersList = status?.analyzers ?? [];
@@ -428,7 +430,6 @@ function PanelContent({ configuration, save }: Props): ReactElement {
       />
 
       <SaveActionBar
-        data-panel-action-bar=""
         dirty={dirty}
         saving={saving}
         // Once the host has taken the save, the status line reads the request

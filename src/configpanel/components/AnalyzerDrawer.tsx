@@ -1,14 +1,18 @@
 import type { ReactElement, ReactNode } from 'react';
-import { Button } from 'signalk-nearlcrews-ui';
-import type { UseDisclosureResult } from 'signalk-nearlcrews-ui/composites';
+import {
+  DisclosurePanel,
+  DisclosureTrigger,
+  type UseDisclosureResult,
+} from 'signalk-nearlcrews-ui/composites';
 import styles from './analyzer.module.css';
 
 // A drawer is a button-triggered inline disclosure rather than a heading
-// section, so it rides on the shared headless `useDisclosure`: the ids,
-// aria-expanded, aria-controls, hidden, and the focus handoff (into the region
-// on open, back to the toggle on close) all come from there, and the row calls
-// it directly. The toggle and the body are separate pieces so every toggle sits
-// in the row's button cluster and every body sits below it.
+// section, so it rides on the shared `useDisclosure` + `DisclosureTrigger` +
+// `DisclosurePanel`: the ids, aria-expanded, aria-controls, hidden, and the
+// focus handoff (into the region on open, back to the toggle on close) all
+// come from there, and the row calls `useDisclosure` directly. The toggle and
+// the body are separate pieces so every toggle sits in the row's button
+// cluster and every body sits below it.
 
 interface ToggleProps {
   drawer: UseDisclosureResult;
@@ -29,9 +33,9 @@ export function AnalyzerDrawerToggle({
 }: ToggleProps): ReactElement {
   const verb = drawer.open ? 'Hide' : openVerb;
   return (
-    <Button {...drawer.triggerProps} aria-label={`${verb} ${noun} for ${analyzerTitle}`}>
+    <DisclosureTrigger disclosure={drawer} aria-label={`${verb} ${noun} for ${analyzerTitle}`}>
       {`${verb} ${noun}`}
-    </Button>
+    </DisclosureTrigger>
   );
 }
 
@@ -44,16 +48,17 @@ interface BodyProps {
 }
 
 // The body stays mounted while hidden so the toggle's aria-controls target
-// always resolves, and its contents mount only while open.
+// always resolves, and mountStrategy="unmount" mounts its children only while
+// open.
 export function AnalyzerDrawerBody({ drawer, label, children }: BodyProps): ReactElement {
   return (
-    <section
-      {...drawer.panelProps}
-      aria-labelledby={undefined}
+    <DisclosurePanel
+      disclosure={drawer}
       aria-label={label}
+      mountStrategy="unmount"
       className={styles.drawer}
     >
-      {drawer.open ? children : null}
-    </section>
+      {children}
+    </DisclosurePanel>
   );
 }

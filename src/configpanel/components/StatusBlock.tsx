@@ -6,10 +6,12 @@ import {
   Cluster,
   Metric,
   MetricGrid,
+  REACHABILITY_STATUS,
+  type ReachabilityStatus,
   RelativeAge,
+  resolveReachability,
   Stack,
   StatusIndicator,
-  type StatusTone,
   usePanelLocale,
 } from 'signalk-nearlcrews-ui';
 import type { PanelStatus, TestResult } from '../types.js';
@@ -28,11 +30,13 @@ interface Props {
   lastSuccessAt: number | null;
 }
 
-function historyLabel(history: PanelStatus['history']): { text: string; tone: StatusTone } {
-  if (history.source === 'none') return { text: 'Disabled', tone: 'neutral' };
-  if (history.reachable === null) return { text: 'Probing…', tone: 'warning' };
-  if (history.reachable) return { text: 'Reachable', tone: 'success' };
-  return { text: 'Unreachable', tone: 'danger' };
+function historyLabel(history: PanelStatus['history']): ReachabilityStatus {
+  if (history.source === 'none') return { label: 'Disabled', tone: 'neutral' };
+  const reachability = resolveReachability(history.reachable);
+  if (reachability === REACHABILITY_STATUS.unknown) {
+    return { label: 'Probing…', tone: reachability.tone };
+  }
+  return reachability;
 }
 
 export const StatusBlock = memo(function StatusBlock({
@@ -95,7 +99,7 @@ export const StatusBlock = memo(function StatusBlock({
         />
         <Metric
           label={historyName}
-          value={historyState.text}
+          value={historyState.label}
           detail="Trend history source"
           tone={historyState.tone}
         />

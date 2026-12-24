@@ -5,6 +5,7 @@ import {
   Code,
   formatCount,
   RelativeAge,
+  Stack,
   StatusIndicator,
   Text,
   usePanelLocale,
@@ -13,7 +14,6 @@ import { EmptyState } from 'signalk-nearlcrews-ui/composites';
 import { reportTriggerLabel } from '../reportTrigger.js';
 import type { AnalyzerUiState, ReportEntry as Report } from '../types.js';
 import { formatUsd } from '../utils.js';
-import styles from './analyzer.module.css';
 
 interface Props {
   ui: AnalyzerUiState;
@@ -39,7 +39,7 @@ function reportsBody(ui: AnalyzerUiState): ReactElement {
     );
   }
   return (
-    <div className={styles.reportList}>
+    <Stack divided gap={3}>
       {ui.reports.map((report) => (
         <ReportEntry
           // `ts` is an ISO timestamp with milliseconds and the router runs one
@@ -49,38 +49,42 @@ function reportsBody(ui: AnalyzerUiState): ReactElement {
           report={report}
         />
       ))}
-    </div>
+    </Stack>
   );
 }
 
 function ReportEntry({ report }: { report: Report }): ReactElement {
   const locale = usePanelLocale();
   return (
-    <article className={styles.reportEntry}>
-      <Text as="div" tone="muted" size="sm">
-        <RelativeAge since={report.ts} /> · {reportTriggerLabel(report.trigger)}
-        {report.engineId ? ` · Engine ${report.engineId}` : ''}
-        {typeof report.durationSec === 'number' ? ` · ${report.durationSec}s session` : ''}
-      </Text>
-      {report.model ? (
-        <Text as="div" tone="muted" size="sm">
-          <Code>{report.model}</Code>
-          {typeof report.totalTokens === 'number'
-            ? ` · ${formatCount(report.totalTokens, 'token', undefined, { locale })}`
-            : ''}
-          {typeof report.costUsd === 'number' ? ` · ${formatUsd(report.costUsd)}` : ''}
-        </Text>
-      ) : null}
-      {report.report ? (
-        <Text as="div" size="sm" className={styles.reportText}>
-          {report.report}
-        </Text>
-      ) : null}
-      {report.failure ? (
-        <Text as="div" tone="danger" size="sm" className={styles.reportText}>
-          Failure: {report.failure}
-        </Text>
-      ) : null}
+    <article>
+      <Stack gap={2}>
+        <div>
+          <Text as="div" tone="muted" size="sm">
+            <RelativeAge since={report.ts} /> · {reportTriggerLabel(report.trigger)}
+            {report.engineId ? ` · Engine ${report.engineId}` : ''}
+            {typeof report.durationSec === 'number' ? ` · ${report.durationSec}s session` : ''}
+          </Text>
+          {report.model ? (
+            <Text as="div" tone="muted" size="sm">
+              <Code>{report.model}</Code>
+              {typeof report.totalTokens === 'number'
+                ? ` · ${formatCount(report.totalTokens, 'token', undefined, { locale })}`
+                : ''}
+              {typeof report.costUsd === 'number' ? ` · ${formatUsd(report.costUsd)}` : ''}
+            </Text>
+          ) : null}
+        </div>
+        {report.report ? (
+          <Text as="div" size="sm" wrap="preserve">
+            {report.report}
+          </Text>
+        ) : null}
+        {report.failure ? (
+          <Text as="div" tone="danger" size="sm" wrap="preserve">
+            Failure: {report.failure}
+          </Text>
+        ) : null}
+      </Stack>
     </article>
   );
 }

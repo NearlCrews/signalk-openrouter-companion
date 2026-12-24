@@ -11,25 +11,3 @@
 .drawer.drawer {
   min-width: 0;
 }
-
-.reportList.reportList {
-  display: grid;
-  gap: var(--snui-space-3);
-}
-
-.reportEntry.reportEntry {
-  min-width: 0;
-  padding-block-end: var(--snui-space-3);
-  border-block-end: 1px solid var(--snui-color-border);
-}
-
-.reportEntry.reportEntry:last-child {
-  padding-block-end: 0;
-  border-block-end: 0;
-}
-
-/* Report prose keeps the line breaks the model wrote. */
-.reportText.reportText {
-  margin-block-start: var(--snui-space-2);
-  white-space: pre-wrap;
-}

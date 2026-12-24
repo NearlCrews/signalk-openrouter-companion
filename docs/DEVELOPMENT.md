@@ -216,7 +216,7 @@ Outputs:
 
 esbuild externalizes only `@signalk/server-api`; everything else in the
 backend, including `croner`, is bundled. The panel bundles the exact-pinned
-`signalk-nearlcrews-ui` 0.14.1 component library and shares React 19 and React
+`signalk-nearlcrews-ui` 0.15.0 component library and shares React 19 and React
 DOM as Module Federation singletons supplied by the Signal K admin host. The
 share map is read from `signalk-nearlcrews-ui/federation`, so it cannot drift
 from the release the panel bundles. The shares carry no strict version check:
@@ -448,7 +448,7 @@ shared UI releases did, so the gate keeps catching unexpected growth instead of
 sitting near its ceiling. Raise `gzipBytes` to the new measurement, or add
 `approvedCeilingGzipBytes` with the reason, rather than loosening the
 percentage. `npm run size` keeps the
-separate 60 kB budget on the backend bundle. Per-release byte attribution
+separate 65 kB budget on the backend bundle. Per-release byte attribution
 belongs in the changelog rather than here.
 
 ## Local development against a real Signal K server
@@ -573,18 +573,18 @@ published, non-prerelease GitHub release.
 ## Tech stack
 
 - TypeScript 7 strict (the native compiler, for builds and type checks) with
-  the TypeScript 6 compiler API alongside for lint tooling, ESM, ES2022 target
+  the TypeScript 6 compiler API alongside for lint tooling, ESM, ES2023 target
 - Node 22.22.2+, Node 24.15+, or Node 26 with npm 11.18.0 for development.
   The published plugin remains compatible with Node 22.18 or newer. The
   manifest accepts npm 10.9.3 only so the upstream Node 22 plugin workflow can
   bootstrap the project.
-- `@signalk/server-api` 2.33 types with a `>=2.24.0 <3` runtime peer range. The
+- `@signalk/server-api` 2.38 types with a `>=2.24.0 <3` runtime peer range. The
   separate Signal K server floor is 2.25.0 because that release added the ESM
   configurator loader while still shipping server API 2.24.
-- `croner` 10 (only runtime dep)
+- `croner` 11 (only runtime dep)
 - esbuild 0.28 (backend bundle)
 - Webpack 5 with native CSS Modules, esbuild-loader 4, React 19, React DOM
-  19, and `signalk-nearlcrews-ui` 0.14.1
+  19, and `signalk-nearlcrews-ui` 0.15.0
 - Biome 2.5, ESLint 10, dependency-cruiser 18, and Knip 6
 - Vitest 5 with v8 coverage and Playwright cross-browser checks
 

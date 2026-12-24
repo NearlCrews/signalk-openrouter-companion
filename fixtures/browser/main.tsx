@@ -1,42 +1,12 @@
 import * as React from 'react';
 import * as ReactDOM from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { createHostShareScope, loadPanelRemote } from 'signalk-nearlcrews-ui/host-harness';
 // The framework-neutral token sheet. It runs no JavaScript and imports no
 // React: it only gives this host page the same palette the panel uses.
 import 'signalk-nearlcrews-ui/tokens.css';
 
 declare const __REMOTE_URL__: string;
-
-interface PanelProps {
-  configuration: Record<string, unknown>;
-  save: (configuration: Record<string, unknown>) => void;
-}
-
-interface RemoteContainer {
-  get(module: string): Promise<() => { default: React.ComponentType<PanelProps> }>;
-  init(scope: ShareScope): Promise<void> | void;
-}
-
-interface ShareScope {
-  readonly react: Record<
-    string,
-    {
-      readonly eager: boolean;
-      readonly from: string;
-      readonly get: () => Promise<() => typeof React>;
-      readonly loaded: boolean;
-    }
-  >;
-  readonly 'react-dom': Record<
-    string,
-    {
-      readonly eager: boolean;
-      readonly from: string;
-      readonly get: () => Promise<() => typeof ReactDOM>;
-      readonly loaded: boolean;
-    }
-  >;
-}
 
 const parameters = new URLSearchParams(window.location.search);
 const screenshotMode = parameters.has('screenshots');
@@ -227,29 +197,17 @@ window.fetch = async (input, init): Promise<Response> => {
   return jsonResponse({ ok: false, error: `Unhandled fixture request: ${path}` }, 404);
 };
 
-const shareScope: ShareScope = {
-  react: {
-    [React.version]: {
-      eager: true,
-      from: 'openrouter-companion-browser-fixture',
-      get: () => Promise.resolve(() => React),
-      loaded: true,
-    },
-  },
-  'react-dom': {
-    [ReactDOM.version]: {
-      eager: true,
-      from: 'openrouter-companion-browser-fixture',
-      get: () => Promise.resolve(() => ReactDOM),
-      loaded: true,
-    },
-  },
-};
+const shareScope = createHostShareScope(React, ReactDOM);
 
 try {
-  const container = (await import(/* @vite-ignore */ __REMOTE_URL__)) as RemoteContainer;
+  const container = await loadPanelRemote({
+    packageName: 'signalk-openrouter-companion',
+    type: 'module',
+    url: __REMOTE_URL__,
+  });
   await container.init(shareScope);
   const factory = await container.get('./PluginConfigurationPanel');
+  if (!factory) throw new Error('Remote container did not expose ./PluginConfigurationPanel.');
   const Panel = factory().default;
   const rootElement = document.querySelector('#root');
   if (!(rootElement instanceof HTMLElement)) throw new Error('Fixture root is missing.');
@@ -277,10 +235,9 @@ try {
   };
 
   function HostFixture(): React.ReactElement {
-    const [configuration, setConfiguration] =
-      React.useState<Record<string, unknown>>(initialConfiguration);
+    const [configuration, setConfiguration] = React.useState<unknown>(initialConfiguration);
 
-    const save = (nextConfiguration: Record<string, unknown>): void => {
+    const save = (nextConfiguration: unknown): void => {
       const priorSaveCount = Number(document.body.dataset.saveCount ?? 0);
       document.body.dataset.saveCount = String(priorSaveCount + 1);
       document.body.dataset.savedConfiguration = JSON.stringify(nextConfiguration);

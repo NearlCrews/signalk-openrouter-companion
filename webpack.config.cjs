@@ -63,7 +63,7 @@ module.exports = {
         test: /\.[jt]sx?$/,
         exclude: /node_modules/,
         loader: 'esbuild-loader',
-        options: { target: 'es2022', jsx: 'automatic' },
+        options: { target: 'es2023', jsx: 'automatic' },
       },
       {
         test: /\.module\.css$/,

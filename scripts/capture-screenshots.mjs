@@ -58,7 +58,7 @@ try {
   await page.getByRole('button', { name: 'OpenRouter', exact: true }).click();
   await page.getByRole('button', { name: 'Analyzers', exact: true }).click();
   await page.getByRole('button', { name: /Maintenance Advisor/ }).click();
-  await page.locator('[data-panel-action-bar]').evaluate((element) => {
+  await page.locator('[data-snui-action-bar]').evaluate((element) => {
     element.style.display = 'none';
   });
   const analyzerSection = page.locator('#orc-section-analyzers');
