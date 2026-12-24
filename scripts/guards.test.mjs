@@ -9,6 +9,7 @@ import {
   reachableScripts,
   relativeReadmeLinks,
   runsOnPushOrPullRequest,
+  runsOnSchedule,
   runsPlaywrightSuite,
   strictShares,
   workflowJobs,
@@ -200,6 +201,19 @@ test('concurrency must cancel superseded runs on the workflow and ref', () => {
   assert.equal(cancelsSupersededRuns(block('true')), true);
   assert.equal(cancelsSupersededRuns(block('false')), false);
   assert.equal(cancelsSupersededRuns('on:\n  push:\n'), false);
+});
+
+test('a called workflow needs a concurrency group of its own', () => {
+  // A called workflow sees its caller's name in github.workflow.
+  const block = (group) =>
+    `on:\n  workflow_call:\n\nconcurrency:\n  # Why.\n  group: ${group}-\${{ github.ref }}\n  cancel-in-progress: true\n`;
+  assert.equal(cancelsSupersededRuns(block('codeql')), true);
+  assert.equal(cancelsSupersededRuns(block(`\${{ github.workflow }}`)), false);
+});
+
+test('a schedule is read from the on block only', () => {
+  assert.equal(runsOnSchedule('on:\n  schedule:\n    - cron: x\n\njobs:\n'), true);
+  assert.equal(runsOnSchedule('on:\n  push:\njobs:\n  schedule:\n    steps: []\n'), false);
 });
 
 test('push and pull request triggers are read from the on block only', () => {

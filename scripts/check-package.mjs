@@ -10,7 +10,8 @@ const { stdout } = await execFileAsync(
   ['pack', '--dry-run', '--json', '--ignore-scripts'],
   { maxBuffer: 10 * 1024 * 1024 },
 );
-const [packResult] = JSON.parse(stdout);
+// npm 11 prints an array of results, and npm 12 an object keyed by package name.
+const [packResult] = Object.values(JSON.parse(stdout));
 const files = new Set(packResult.files.map((file) => file.path));
 
 const requiredKeywords = [

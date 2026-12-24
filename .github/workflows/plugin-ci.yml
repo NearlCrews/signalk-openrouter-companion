@@ -1,18 +1,15 @@
 name: plugin-ci
 
-# The Signal K plugin registry credits a release only while a run of the
-# reusable workflow is among the newest 20 runs on the published commit, and
-# scheduled and Dependabot runs keep landing on main HEAD after a release. The
-# weekly run, timed after the other Monday schedules, keeps a current one in
-# that window. No tag trigger: a release tag points at a commit already on
-# main, and that commit's push run covers it.
+# The Signal K plugin registry credits a release only when a run of the reusable
+# workflow exists on the published commit. A release is tagged from a main commit
+# whose push run is already green, so that run is the one it credits, and neither
+# a tag trigger nor a schedule is needed. A pull request runs Node 22 only, and
+# the push to main runs the full matrix.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
-  schedule:
-    - cron: '37 9 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -24,11 +21,12 @@ concurrency:
 
 jobs:
   validate:
-    uses: SignalK/signalk-server/.github/workflows/plugin-ci.yml@faab2be886fa7d52f926e7d2acf91c910623d4d7
+    uses: SignalK/signalk-server/.github/workflows/plugin-ci.yml@40e02eadf761d77fa20ae4df453c20ed80e6941e # master 2026-12-05
     # ci.yml already checks formatting and coverage once, and its Signal K Admin
     # job installs the packed tarball into real servers and mounts the panel,
     # so the reusable format, coverage, and integration lanes stay off.
     with:
       build-command: npm run build
       test-command: npm run test:run
-      node-versions: '["22", "24", "26"]'
+      platforms: '["linux", "linux-arm64", "macos", "windows"]'
+      node-versions: ${{ github.event_name == 'pull_request' && '["22"]' || '["22", "24", "26"]' }}

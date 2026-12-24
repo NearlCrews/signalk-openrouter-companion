@@ -1,6 +1,6 @@
 # Development
 
-Technical documentation for working on `signalk-openrouter-companion`. For user-facing install and configuration, see [README.md](../README.md). For contribution flow, see [CONTRIBUTING.md](../.github/CONTRIBUTING.md).
+Technical documentation for working on `signalk-openrouter-companion`. For user-facing install and configuration, see [README.md](../README.md). For contribution flow, see [CONTRIBUTING.md](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/.github/CONTRIBUTING.md).
 
 ## Architecture
 
@@ -102,13 +102,15 @@ The optional `run` argument is the `PublishRunMeta` of the completed OpenRouter 
 
 The optional `input` argument of `publishOutput` is what `collectContext` returned for this run, so an analyzer that has to check the model's answer against the telemetry behind it reads the numbers there rather than stashing them on the instance. `forecast` uses it to weigh a graded outlook against the observed trend.
 
-`failureAudible` is optional and defaults to silent. When true, a failed run publishes its `warn` failure notification with method `visual` and `sound`; otherwise the failure is visual only. The narrative analyzers leave it unset so a failed monthly aging summary or weather outlook never sounds the helm alarm, and `alerts` sets it true so a sustained failure to produce a battery alert still beeps.
+`publishDirect` is optional and publishes what a trigger calls for without the model. It runs before the budget check and returns true when it handled the trigger. `alerts` clears a battery alert there, so a recovery reaches the helm with OpenRouter unreachable or the day's calls spent. The analyzer also listens for the recovery of every crossing its configuration selects.
+
+`failureAudible` is optional and defaults to silent. When true, a failed run publishes its `warn` failure notification with method `visual` and `sound`; otherwise the failure is visual only. The narrative analyzers leave it unset so a failed monthly aging summary or weather outlook never sounds the helm alarm, and `alerts` sets it true so a sustained failure to produce a battery alert still beeps. The router clears the notice once every subject whose run failed has run again. A failed run also shows on the plugin's status line until the next successful one.
 
 `watchedPaths` is optional: an analyzer sets it to a fixed list of Signal K paths it needs buffered that are not discovered from the live tree (engines and battery banks are discovered; `forecast`'s weather leaves are fixed strings). The lifecycle in `index.ts` subscribes the union of `watchedPaths` across enabled analyzers, so no analyzer's data need is hardcoded by id in the lifecycle.
 
 ### One run per subject
 
-`TriggerRouter` holds an in-flight guard so one event does not spend two budget calls and publish two reports. The key is the analyzer id plus whatever `runKey` returns for the trigger, so most analyzers serialize per analyzer and `alerts` serializes per bank and alert kind. A trigger that lands on a run already holding its key is skipped when its producer will fire again on its own, which is cron and PUT, and deferred otherwise: an event producer clears the state that raised it as it emits, so a skipped `low-soc-exit` would never come back. One deferred trigger is held per key, newest wins, and it goes through the same daily cap check as any other run, so a drain adds at most one call per run it follows. A shutdown drops the slot rather than spending on the way down.
+`TriggerRouter` holds an in-flight guard so one event does not spend two budget calls and publish two reports. The key is the analyzer id plus whatever `runKey` returns for the trigger, so most analyzers serialize per analyzer and `alerts` serializes per bank and alert kind. A trigger that lands on a run already holding its key is skipped when its producer will fire again on its own, which is cron and PUT, and deferred otherwise: an event producer clears the state that raised it as it emits, so a skipped `low-soc-exit` would never come back. One deferred trigger is held per key, newest wins, and it goes through the same daily cap check as any other run, so a drain adds at most one call per run it follows. A shutdown drops the slot rather than spending on the way down, and `stop()` clears every notification the plugin still has raised.
 
 ### Standardized triggers contract
 
@@ -125,7 +127,8 @@ interface AnalyzerTriggerCfg {
 Each analyzer constructor calls `buildTriggers(this.id, cfg.triggers, eventMapper?)` which returns the `TriggerSpec[]` consumed by the lifecycle in `index.ts`. The PUT path is derived from the analyzer id inside `buildTriggers`, not stored on the cfg, so it cannot drift from the convention. The lifecycle reads `analyzer.triggers` and wires cron via `CronScheduler`, PUT via `app.registerPutHandler`, and events from `EngineDetector` / `BatteryMonitor`. Adding a new trigger kind means adding a `TriggerSpec` variant in `core/triggerContext.ts`, which `Analyzer.ts` re-exports, and a dispatch arm in `TriggerRouter`. The analyzers themselves are decoupled.
 
 The complete analyzer workflow is in [Adding a new analyzer](#adding-a-new-analyzer)
-below and in [CONTRIBUTING.md](../.github/CONTRIBUTING.md).
+below and in
+[CONTRIBUTING.md](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/.github/CONTRIBUTING.md).
 
 ### State vs transition vs trend
 
@@ -150,7 +153,7 @@ Both lists live as static `WEATHER_CANONICAL_PATHS` / `WEATHER_EXTENSION_PATHS` 
 
 **Graceful degradation.** The analyzer is source-agnostic and never hard-depends on the weather plugin. On a canonical-only feed it still produces a forecast: pressure tendency, wind veer or back, and temperature/dewpoint convergence carry the prediction. When the extension paths are also present the outlook is enriched, since a lowering cloud ceiling, collapsing visibility, precipitation onset, and the 24h temperature departure are strong leading indicators. If less than about one hour of history is buffered and no selected history-provider baseline is reachable, `collectContext` returns `null` and the tick is skipped, spending no OpenRouter call.
 
-**Severity grading and the floor.** The model returns a machine-readable first line, `SEVERITY: severe|moderate|minor|none`, ahead of the prose paragraph. `forecast` parses and strips that line; a missing or malformed line falls back to grade `none`. The `severityFloor` config dropdown has three settings that control when the notification raises an alarm:
+**Severity grading and the floor.** The model returns a machine-readable first line, `SEVERITY: severe|moderate|minor|none`, ahead of the prose paragraph. `forecast` parses and strips that line; a missing or malformed line falls back to grade `none`, and such a reply only reaches the report log while an earlier outlook's alarm stands, because it is no evidence that the weather settled. The `severityFloor` config dropdown has three settings that control when the notification raises an alarm:
 
 | Dropdown label    | Config value | Raises an alarm when the grade is |
 | ----------------- | ------------ | --------------------------------- |
@@ -401,9 +404,10 @@ declarations in `dist/` are unchanged across that collapse.
   `.markdownlint.json`, and the script lints the root, `.github`, and `docs`
   guides one level deep, so the memos under `docs/superpowers` stay out.
   Dropping the wrapper also dropped its exact `smol-toml` 1.8.0 pin
-  (GHSA-r4xh-jqrq-34v2), so the manifest needs no `overrides` block. The
-  development-tree audit still reports three lows in `katex`, which
-  markdownlint's math extension holds at 0.16.
+  (GHSA-r4xh-jqrq-34v2). The manifest's `overrides` block moves two
+  development packages past advisories that their parents still allow: `katex`
+  under markdownlint's math extension, and `glob` under linkinator. Drop each
+  entry once the parent asks for a fixed version itself.
 
 ## Verification gates
 
@@ -538,10 +542,10 @@ GitHub Actions workflows under `.github/workflows/`:
   and 26 across Linux x64, Linux arm64, macOS, and Windows for install, build,
   and unit tests. The upstream workflow has no armv7 lane, so its results do
   not cover 32-bit ARM devices. Its format, coverage, and server integration
-  lanes stay off because `ci.yml` covers each of them once. It also runs
-  weekly: the Signal K plugin registry credits a release only while a run of
-  the reusable workflow is among the newest 20 runs on the published commit,
-  and scheduled and Dependabot runs keep landing on main after a release.
+  lanes stay off because `ci.yml` covers each of them once. A pull request runs
+  Node 22 only. The Signal K plugin registry credits a release when a run of the
+  reusable workflow exists on the published commit, and the push run on the
+  release commit is that run.
 - `ci.yml`: the `verify` job runs `verify:ci` on Node 26 with npm 11.18.0:
   every static check, coverage, the production builds, Chromium, Firefox,
   and WebKit, package validation, and the runtime audit. The `signalk-admin`
@@ -549,18 +553,21 @@ GitHub Actions workflows under `.github/workflows/`:
   documented floor) and the latest server, starts each one, and runs
   `test:integration`, which mounts the production panel through Signal K
   Admin in Chrome.
-- `weekly.yml`: the networked external-link check and the development-tree
-  audit, weekly and on demand. They share one workflow so each week adds a
-  single run to main.
+- `weekly.yml`: the only workflow with a schedule. It runs the networked
+  external-link check and the development-tree audit, and calls `codeql.yml` and
+  `workflow-security.yml`, weekly and on demand. GitHub switches off a workflow
+  that has a schedule after 60 days without activity, for pushes and pull
+  requests too, so no other workflow may have one.
 - `codeql.yml`: CodeQL static analysis.
 - `workflow-security.yml`: pinned actionlint and zizmor checks.
 - `publish.yml`: writes the release commit to the package's `gitHead`, verifies
   that exact manifest and code, packs it once, checks the tarball commit
   metadata, and publishes the verified artifact when a non-prerelease GitHub
-  release is published.
+  release is published. It uses npm trusted publishing: the package's trusted
+  publisher on the npm website names this repository and this file, and no npm token
+  is stored.
 
-The validation workflows run on pushes and pull requests to `main`; CodeQL,
-workflow security, and plugin CI also run weekly. Publishing runs only for a
+The validation workflows run on pushes and pull requests to `main`. Publishing runs only for a
 published, non-prerelease GitHub release.
 
 ## Tech stack

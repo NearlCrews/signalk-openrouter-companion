@@ -1,11 +1,16 @@
 name: Weekly Checks
 
-# Checks that track the outside world rather than the code: external links and
-# advisories in build and test tooling that never ships. They run weekly and on
-# demand instead of gating pushes; the runtime audit the plugin registry scores
-# gates every push in ci.yml, and verify:release repeats both audits before a
-# release. One workflow keeps the weekly run count on main HEAD low, because the
-# registry reads only the newest 20 runs on a release commit.
+# Everything that runs on a schedule starts here, and nothing else has a
+# schedule. GitHub switches off a workflow that has one after 60 days without
+# activity in the repository, and a workflow that is switched off no longer runs
+# on pushes or pull requests either. Kept apart, a quiet spell stops only these
+# weekly runs. Turn them back on with `gh workflow enable weekly.yml`.
+#
+# These checks track the outside world rather than the code: external links,
+# advisories in build and test tooling that never ships, new CodeQL queries, and
+# newly reported action vulnerabilities. The runtime audit the plugin registry
+# scores gates every push in ci.yml, and verify:release repeats both audits
+# before a release.
 on:
   schedule:
     - cron: '17 8 * * 1'
@@ -26,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -40,9 +45,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           package-manager-cache: false
       # npm audit reads the lockfile, so no install is needed.
       - run: npx --yes npm@11.18.0 run audit:release
+
+  # The calls keep the `./` form because actionlint 1.7.12 rejects the `$/` form
+  # zizmor prefers.
+  codeql:
+    uses: ./.github/workflows/codeql.yml # zizmor: ignore[self-repository]
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+
+  workflow-security:
+    uses: ./.github/workflows/workflow-security.yml # zizmor: ignore[self-repository]

@@ -8,6 +8,7 @@ import {
   projectBrowsers,
   reachableScripts,
   runsOnPushOrPullRequest,
+  runsOnSchedule,
   runsPlaywrightSuite,
   workflowJobs,
 } from './guards.mjs';
@@ -60,11 +61,18 @@ for (const [name, source] of workflows) {
     failures.push(`${name} must not run the development-tree audit on push or pull request.`);
   }
 }
-// One weekly workflow carries the checks that track the outside world, so
-// each week adds a single run to the commit the plugin registry inspects.
+// GitHub switches off a workflow that has a schedule after 60 days without
+// activity, and a workflow that is switched off no longer runs on pushes or
+// pull requests either. Every scheduled job therefore starts from weekly.yml,
+// which calls the workflows that also need a repeat run on unchanged code.
+for (const [name, source] of workflows) {
+  if (name !== 'weekly.yml' && runsOnSchedule(source)) {
+    failures.push(`${name} must not run on a schedule; add the job to weekly.yml.`);
+  }
+}
 const weekly = workflow('weekly.yml');
 if (
-  !/^ {2}schedule:/m.test(weekly) ||
+  !runsOnSchedule(weekly) ||
   !/^ {2}workflow_dispatch:/m.test(weekly) ||
   runsOnPushOrPullRequest(weekly)
 ) {
@@ -72,6 +80,11 @@ if (
 }
 if (![...reachableScripts(weekly, scripts)].some((script) => devAudits.has(script))) {
   failures.push('weekly.yml must run the development-tree audit.');
+}
+for (const called of ['codeql.yml', 'workflow-security.yml']) {
+  if (!weekly.includes(`uses: ./${workflowDirectory}/${called}`)) {
+    failures.push(`weekly.yml must call ${called}.`);
+  }
 }
 if (!weekly.includes('run check:links:external')) {
   failures.push('weekly.yml must run check:links:external.');
@@ -160,11 +173,6 @@ const pluginCi = workflow('plugin-ci.yml');
 if (!pluginCi.includes('SignalK/signalk-server/.github/workflows/plugin-ci.yml@')) {
   failures.push('plugin-ci.yml must retain the official Signal K reusable workflow.');
 }
-// The registry reads only the newest 20 runs on the published commit, so a
-// weekly run keeps the reusable workflow in view while a release is main HEAD.
-if (!/^ {2}schedule:/m.test(pluginCi)) {
-  failures.push('plugin-ci.yml must also run on a weekly schedule.');
-}
 // ci.yml runs formatting, coverage, and the real-server Admin check once, and
 // a tag points at a main commit whose push run covers it.
 for (const [pattern, reason] of [
@@ -202,6 +210,15 @@ for (const expected of [
   'run verify:release',
 ]) {
   if (!publish.includes(expected)) failures.push(`publish.yml must retain ${expected}.`);
+}
+
+// npm trusted publishing trades the job's OIDC token for a short-lived
+// credential. A stored token would be used instead of it.
+if (/NODE_AUTH_TOKEN|NPM_TOKEN/.test(publish)) {
+  failures.push('publish.yml must use npm trusted publishing, not a stored npm token.');
+}
+if (!publish.includes('id-token: write')) {
+  failures.push('publish.yml must grant id-token: write for npm trusted publishing.');
 }
 
 const workflowSecurity = workflow('workflow-security.yml');

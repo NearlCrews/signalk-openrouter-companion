@@ -244,13 +244,34 @@ export function playwrightInstallFailures(path, source, scripts, browsers) {
 }
 
 /**
- * Whether a workflow cancels its superseded runs on the same ref.
+ * Whether a workflow cancels its superseded runs on the same ref. A called
+ * workflow sees its caller's name in `github.workflow`, so its group must be a
+ * fixed name: a group built from the caller's would cancel the caller.
  * @param {string} source
  */
 export function cancelsSupersededRuns(source) {
-  return /^concurrency:\n {2}group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: true$/m.test(
-    source,
-  );
+  const group =
+    /^concurrency:\n(?: {2}#.*\n)* {2}group: (.+)-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: true$/m.exec(
+      source,
+    )?.[1];
+  if (group === undefined) return false;
+  const isCalled = /^ {2}workflow_call:/m.test(triggerBlock(source));
+  return isCalled
+    ? !group.includes('github.workflow')
+    : /^\$\{\{ github\.workflow \}\}$/.test(group);
+}
+
+/** @param {string} source */
+function triggerBlock(source) {
+  return /^on:\s*\n((?: {2}.*\n|\s*\n)*)/m.exec(source)?.[1] ?? '';
+}
+
+/**
+ * Whether a workflow runs on a schedule.
+ * @param {string} source
+ */
+export function runsOnSchedule(source) {
+  return /^ {2}schedule:/m.test(triggerBlock(source));
 }
 
 /**
@@ -258,6 +279,5 @@ export function cancelsSupersededRuns(source) {
  * @param {string} source
  */
 export function runsOnPushOrPullRequest(source) {
-  const triggers = /^on:\s*\n((?: {2}.*\n|\s*\n)*)/m.exec(source)?.[1] ?? '';
-  return /^ {2}(?:push|pull_request):/m.test(triggers);
+  return /^ {2}(?:push|pull_request):/m.test(triggerBlock(source));
 }
