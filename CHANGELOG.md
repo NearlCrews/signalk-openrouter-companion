@@ -6,6 +6,38 @@ All notable changes will be documented in this file. Format follows [Keep a Chan
 
 ## [Unreleased]
 
+### Fixed
+
+- A battery alert always clears when the bank recovers. The recovery used to be
+  written by an OpenRouter call, so with the service unreachable, or the day's
+  calls spent, an audible alert kept sounding after the battery had recovered.
+  The recovery now needs no call, and it is published even when only the
+  crossing is selected in the settings.
+- The failure notice of the `alerts` analyzer clears once a later run succeeds.
+  It used to stand until the server restarted.
+- A weather outlook whose reply carries no severity grade no longer clears a
+  weather warning that is standing. Its text still goes to the report log.
+- An OpenRouter failure that arrives inside a successful HTTP response is
+  treated as a failure and retried when it is transient. It used to be published
+  as a report, cut off where the provider stopped. A report that the model ended
+  at its length limit now says so.
+- Stopping the plugin clears every notification it still has raised, and a reply
+  that arrives after the stop is no longer published.
+
+### Added
+
+- The plugin status shows a failed analyzer run until the next successful one.
+- The API description lists each route's request body and failure responses.
+
+### Changed
+
+- Releases publish through npm trusted publishing, so the repository no longer
+  stores an npm token. Every scheduled check starts from one workflow, so a
+  quiet spell no longer switches off the checks on pushes and pull requests.
+- The development toolchain moves to its current releases, including TypeScript
+  7.1, Biome 2.6, Vitest 5.1, Vite 8.4, and Playwright 1.66. webpack stays on
+  5.113 until a `signalk-nearlcrews-ui` release reads bundles built with 5.114.
+
 <a id="v082"></a>
 
 ## [0.8.2] - 2026-10-17
