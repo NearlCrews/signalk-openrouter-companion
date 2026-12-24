@@ -82,6 +82,19 @@ describe('OpenRouterClient', () => {
     ]);
   });
 
+  it('bounds a completion with room for a model that thinks before it writes', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(200, { choices: [{ message: { content: 'ok' } }] }),
+    );
+    await makeClient().complete({ system: 's', user: 'u' });
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    const body = JSON.parse(init.body as string);
+    expect(body.max_tokens).toBe(8000);
+    // Left to the model: a model whose thinking is mandatory answers 400 to a
+    // request that turns it off, and the operator can pick any model.
+    expect(body).not.toHaveProperty('reasoning');
+  });
+
   it('retries on 429 honoring Retry-After', async () => {
     vi.useFakeTimers();
     fetchMock

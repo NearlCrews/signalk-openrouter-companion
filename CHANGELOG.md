@@ -31,6 +31,12 @@ All notable changes will be documented in this file. Format follows [Keep a Chan
 
 ### Changed
 
+- The default model is `anthropic/claude-haiku-5.5`, which costs a tenth as much
+  per token as `anthropic/claude-haiku-4.5`. It thinks before it writes, so a
+  report takes a few seconds longer. A model you have already saved stays as it
+  is.
+- A reply may use up to 8,000 tokens, up from 2,000. Thinking counts toward the
+  limit, and the old one could cut a report short.
 - Releases publish through npm trusted publishing, so the repository no longer
   stores an npm token. Every scheduled check starts from one workflow, so a
   quiet spell no longer switches off the checks on pushes and pull requests.

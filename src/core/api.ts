@@ -369,7 +369,7 @@ const API_ROUTES: ReadonlyArray<ApiRoute> = [
     method: 'post',
     path: '/api/openrouter/test',
     // Not a one-token ping: only the prompt asks for one word. The client
-    // bounds every completion with its own max_tokens (2000) and offers no
+    // bounds every completion with its own max_tokens (8000) and offers no
     // per-call override, so a model that ignores the instruction bills up to
     // that. A small per-call cap is not the fix: it returns an empty completion
     // with finish_reason 'length' on a reasoning model, breaking the button for

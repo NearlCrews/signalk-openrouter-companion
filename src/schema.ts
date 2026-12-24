@@ -305,7 +305,7 @@ function buildSchemaInner(): PluginSchema {
           model: {
             type: 'string',
             title: 'Model',
-            description: 'OpenRouter model slug (e.g. anthropic/claude-haiku-4.5).',
+            description: 'OpenRouter model slug (e.g. anthropic/claude-haiku-5.5).',
             default: DEFAULT_OPTIONS.openrouter.model,
           },
           maxCallsPerDay: {
@@ -685,7 +685,7 @@ function buildUiSchemaInner(): PluginUiSchema {
         'ui:autocomplete': 'off',
       },
       model: {
-        'ui:placeholder': 'anthropic/claude-haiku-4.5',
+        'ui:placeholder': 'anthropic/claude-haiku-5.5',
       },
       provider: {
         'ui:order': ['sort', 'allowFallbacks', 'dataCollection', 'zdr', 'maxPrice'],

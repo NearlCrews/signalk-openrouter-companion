@@ -160,7 +160,7 @@ plugin form. The main settings:
 | Setting | Description | Default |
 | --------- | ------------- | --------- |
 | OpenRouter API key | Required. Key from openrouter.ai. | n/a |
-| Model | OpenRouter model slug. | anthropic/claude-haiku-4.5 |
+| Model | OpenRouter model slug. | anthropic/claude-haiku-5.5 |
 | Maximum calls per day | Hard cap on analyzer OpenRouter calls per UTC day, to bound spend. Accepts 1 to 1000. The panel's Test button is exempt and makes a billed call of its own, rate-limited separately. | 20 |
 | History source | Disabled, QuestDB, or InfluxDB for the trend analyzers. | QuestDB; `http://localhost:9000` |
 | Analyzers | Each of the seven can be enabled or disabled independently. | six on by default; the weather outlook is opt-in |

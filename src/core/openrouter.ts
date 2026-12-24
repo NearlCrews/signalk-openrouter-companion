@@ -111,10 +111,12 @@ const ROUTING_HINT =
 const MAX_RETRIES = 3;
 
 // Upper bound on a single completion. Analyzer reports are short (a headline
-// plus a few sentences), so this is generous headroom for the longest
-// narrative while still bounding a pathological runaway completion. The
-// per-day call cap in BudgetTracker bounds total spend; this bounds one call.
-const MAX_COMPLETION_TOKENS = 2000;
+// plus a few sentences), but thinking counts toward this bound too, and the
+// default model spends well over a thousand tokens on it before it writes. This
+// leaves room for both while still bounding a pathological runaway completion.
+// A model with a lower limit of its own applies that instead. The per-day call
+// cap in BudgetTracker bounds total spend; this bounds one call.
+const MAX_COMPLETION_TOKENS = 8000;
 
 // AbortSignal.timeout rejects with a DOMException named TimeoutError, which is
 // how a request the client gave up on is told apart from a transport fault that
@@ -166,7 +168,7 @@ export class OpenRouterClient {
   private buildSystemMessage(system: string): unknown {
     // Anthropic needs an explicit cache breakpoint; OpenAI/Gemini/etc cache
     // automatically and ignore the marker. Below the model's cache floor
-    // (4,096 tokens on Haiku 4.5) the marker is a silent no-op, not an error.
+    // (512 tokens on Haiku 5.5) the marker is a silent no-op, not an error.
     if (this.usesAnthropicModel) {
       return {
         role: 'system',

@@ -413,7 +413,7 @@ describe('mergeWithDefaults', () => {
   it('overrides only provided values', () => {
     const r = mergeWithDefaults({ openrouter: { apiKey: 'sk-x' } as never });
     expect(r.openrouter.apiKey).toBe('sk-x');
-    expect(r.openrouter.model).toBe('anthropic/claude-haiku-4.5');
+    expect(r.openrouter.model).toBe('anthropic/claude-haiku-5.5');
   });
 
   it('deep-merges history settings and migrates the legacy QuestDB block', () => {

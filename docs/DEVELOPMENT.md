@@ -180,7 +180,7 @@ the client.
 | Verb | Path | Purpose |
 | ---- | ---- | ------- |
 | GET | `/api/status` | Live status snapshot for the panel |
-| POST | `/api/openrouter/test` | Minimal completion request to verify the saved key. The prompt asks for one word, but the request carries the same 2000-token completion bound as every other call, and a small per-call cap is not the fix: it returns an empty completion with `finish_reason` `length` on a reasoning model. It does not consume the daily budget, and is bounded instead by coalescing overlapping presses onto one upstream call and refusing a new one for five seconds after the last finishes |
+| POST | `/api/openrouter/test` | Minimal completion request to verify the saved key. The prompt asks for one word, but the request carries the same 8000-token completion bound as every other call, and a small per-call cap is not the fix: it returns an empty completion with `finish_reason` `length` on a reasoning model. It does not consume the daily budget, and is bounded instead by coalescing overlapping presses onto one upstream call and refusing a new one for five seconds after the last finishes |
 | GET | `/api/openrouter/models` | Proxy to the OpenRouter models list, cached 1 h |
 | POST | `/api/questdb/test` | Probe a QuestDB URL |
 | POST | `/api/influxdb/test` | Probe an InfluxDB 1.x or 2.x InfluxQL endpoint |

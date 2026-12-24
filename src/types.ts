@@ -214,7 +214,7 @@ export interface PluginOptions {
 export const DEFAULT_OPTIONS: PluginOptions = {
   openrouter: {
     apiKey: '',
-    model: 'anthropic/claude-haiku-4.5',
+    model: 'anthropic/claude-haiku-5.5',
     baseUrl: 'https://openrouter.ai/api/v1',
     maxCallsPerDay: DEFAULT_MAX_CALLS_PER_DAY,
     requestTimeoutMs: 60_000,
