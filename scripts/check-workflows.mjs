@@ -213,7 +213,8 @@ for (const expected of [
 }
 
 // npm trusted publishing trades the job's OIDC token for a short-lived
-// credential. A stored token would be used instead of it.
+// credential. npm falls back to a stored token when that is not set up, which
+// would hide the problem.
 if (/NODE_AUTH_TOKEN|NPM_TOKEN/.test(publish)) {
   failures.push('publish.yml must use npm trusted publishing, not a stored npm token.');
 }
