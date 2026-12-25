@@ -2,6 +2,30 @@
 
 Detailed configuration reference for OpenRouter Companion. For installation and a quick overview, see [README.md](../README.md).
 
+## Default settings
+
+| Setting | Description | Default |
+| --- | --- | --- |
+| OpenRouter API key | Required for cloud reports. | n/a |
+| Model | OpenRouter model slug. | `anthropic/claude-haiku-5.5` |
+| Maximum calls per day | Hard cap on analyzer calls per UTC day (1 to 1000). The Test button is rate-limited separately. | 20 |
+| History source | Disabled, QuestDB, or InfluxDB (1.x or 2.x) for trend analyzers. | QuestDB, `http://localhost:9000` |
+| Analyzers | Enable or disable each of the seven analyzers independently. | six on, `forecast` opt-in |
+
+## Analyzers
+
+| Analyzer | Default behavior |
+| --- | --- |
+| `maintenance` | Summarizes each engine session when the engine stops. |
+| `health` | Reports on each battery bank daily. |
+| `alerts` | Reports battery threshold crossings and recoveries locally, even offline. Stable IDs allow NMEA 2000 forwarding. |
+| `aging` | Reviews battery capacity loss monthly using 30 and 90 days of history. |
+| `drift` | Compares weekly fuel economy and performance by RPM with a 30-day baseline. Requires history. |
+| `liveness` | Checks daily for stale inputs and paths with multiple sources. |
+| `forecast` | Offers a weather outlook every three hours when enabled. Uses onboard sensors or [Virtual Weather Sensors](https://www.npmjs.com/package/signalk-virtual-weather-sensors). |
+
+See [forecast checks](#forecast-severity-floor-and-corroboration) for the rules that determine warning severity.
+
 ## Panel and JSON settings
 
 OpenRouter Companion ships a custom configuration panel inside Signal K Admin that replaces the default JSON Schema form. The panel covers your API key, model selection, daily call cap, history backend, and per-analyzer enable toggles, schedules, and prompts.
