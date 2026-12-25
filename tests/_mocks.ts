@@ -270,6 +270,7 @@ type Spy = Mock<(...args: unknown[]) => unknown>;
 export interface RouterDepsMocks {
   publishReport: Spy;
   publishFailure: Spy;
+  logOnly: Spy;
   publishOnPath: Spy;
   clearFailure: Spy;
   canSpend: Spy;
@@ -289,6 +290,7 @@ export function makeRouterDeps(
   const mocks: RouterDepsMocks = {
     publishReport: vi.fn().mockResolvedValue(undefined),
     publishFailure: vi.fn().mockResolvedValue(undefined),
+    logOnly: vi.fn().mockResolvedValue(undefined),
     publishOnPath: vi.fn().mockResolvedValue(undefined),
     clearFailure: vi.fn(),
     canSpend: vi.fn().mockReturnValue(true),
@@ -314,6 +316,7 @@ export function makeRouterDeps(
     publisher: {
       publishReport: mocks.publishReport,
       publishFailure: mocks.publishFailure,
+      logOnly: mocks.logOnly,
       publishOnPath: mocks.publishOnPath,
       clearFailure: mocks.clearFailure,
     } as unknown as AnalyzerDeps['publisher'],

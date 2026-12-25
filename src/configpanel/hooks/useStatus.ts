@@ -67,7 +67,7 @@ export function useStatus(): UseStatus {
         setStatusError(null);
       } else if (r.status === 503) {
         setStatus(null);
-        setStatusError('Plugin is not running. Set an API key and Save to start it.');
+        setStatusError('Plugin is not running. Set an API key or select local mode and save.');
       } else {
         setStatusError(`Status fetch failed: ${errText(r)}`);
       }

@@ -27,6 +27,7 @@ export interface PanelConfig {
   [key: string]: unknown;
   openrouter?: {
     apiKey?: string;
+    localOnly?: boolean;
     model?: string;
     maxCallsPerDay?: number;
     fallbackModels?: string[];
@@ -62,9 +63,8 @@ export interface AnalyzerStatus {
 
 export interface PanelStatus {
   startedAt: number;
-  // The plugin only answers this route once an API key is configured, so a
-  // payload here means the key is set.
   openrouter: {
+    localOnly?: boolean;
     model: string;
     callsToday: number;
     maxCallsPerDay: number;

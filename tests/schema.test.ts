@@ -37,7 +37,7 @@ function enabledTrueBranch(node: EnabledGatedNode | Record<string, unknown>): {
 }
 
 describe('schema', () => {
-  it('declares apiKey as required and exposes no output config (the dead notificationPath/State knobs were removed in the notification-PGN-alignment pass)', () => {
+  it('allows local mode without a key and exposes no output config (the dead notificationPath/State knobs were removed in the notification-PGN-alignment pass)', () => {
     const s = buildSchema();
     expect(s.type).toBe('object');
     // No outer title: the SK admin UI wrapper drops it. The user-facing copy
@@ -47,7 +47,12 @@ describe('schema', () => {
       required: string[];
       properties: Record<string, Record<string, unknown>>;
     };
-    expect(openrouter.required).toEqual(['apiKey']);
+    expect(openrouter).toMatchObject({
+      anyOf: [
+        { required: ['apiKey'] },
+        { required: ['localOnly'], properties: { localOnly: { const: true } } },
+      ],
+    });
     // output/* schema is gone now: every analyzer owns its own publish path
     // and state via publishOutput.
     expect(s.properties.output).toBeUndefined();
@@ -353,6 +358,26 @@ describe('schema', () => {
 });
 
 describe('mergeWithDefaults', () => {
+  it('normalizes malformed saved OpenRouter settings before constructing the client and analyzers', () => {
+    const cfg = mergeWithDefaults({
+      openrouter: {
+        apiKey: '   ',
+        fallbackModels: [false, null, 'vendor/model'],
+        requestTimeoutMs: 1000.5,
+      },
+      analyzers: { health: { customSystemPrompt: 42 } },
+    } as never);
+    expect(cfg.openrouter.apiKey).toBe('');
+    expect(cfg.openrouter.fallbackModels).toEqual(['vendor/model']);
+    expect(cfg.openrouter.requestTimeoutMs).toBe(1000);
+    expect(cfg.analyzers.health.customSystemPrompt).toBeUndefined();
+    const bad = mergeWithDefaults({
+      openrouter: { fallbackModels: 'oops', requestTimeoutMs: 2 ** 31 },
+    } as never);
+    expect(bad.openrouter.fallbackModels).toBeUndefined();
+    expect(bad.openrouter.requestTimeoutMs).toBe(DEFAULT_OPTIONS.openrouter.requestTimeoutMs);
+  });
+
   it('snaps a whole-number bounded setting to the nearest bound the schema advertises', () => {
     const r = mergeWithDefaults({
       analyzers: {

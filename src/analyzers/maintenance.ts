@@ -1,12 +1,15 @@
 import type { BufferSummary } from '../core/buffer.js';
 import {
+  boundedPrompt,
   capPromptRows,
   omittedPathsLine,
+  promptLabels,
   REPORT_BODY_INSTRUCTION,
   REPORT_HEADLINE_INSTRUCTION,
   resolveSystemPrompt,
   sanitizeForPrompt,
   sanitizeProducerString,
+  TELEMETRY_INSTRUCTION,
 } from '../core/cfg.js';
 import { discoverEngineIds, WATCH_PREFIXES } from '../core/discovery.js';
 import { fmtNumber, MINUTE_MS, SECOND_MS } from '../core/format.js';
@@ -25,7 +28,7 @@ import {
   readValueAt,
 } from '../core/skNode.js';
 import { buildTriggers } from '../core/triggers.js';
-import { MAINTENANCE_SUPPORTED_EVENTS } from '../types.js';
+import { MAINTENANCE_SUPPORTED_EVENTS, type NotificationState, severityRank } from '../types.js';
 import type {
   AnalysisInput,
   Analyzer,
@@ -47,10 +50,11 @@ export interface MaintenanceCfg extends AnalyzerBaseCfg {
 
 export const MAINTENANCE_DEFAULT_SYSTEM_PROMPT = [
   'You are an experienced marine engine technician reading raw telemetry from a Signal K server.',
+  TELEMETRY_INSTRUCTION,
   'Produce a concise plain-English report of the engine session described in the user content.',
   'Stick to facts present in the data. Do not speculate beyond what the numbers show.',
   'All numeric values are in Signal K SI base units except where the SK spec dictates otherwise: voltage in V, current in A, temperature in K, capacity in J, SoC as a 0-1 ratio. propulsion.*.revolutions is in Hz (rev/s, the documented Signal K unit for that path: do not convert to rad/s). Do not invent unit conversions you cannot derive.',
-  'If any engine notification slot is non-normal, surface it prominently.',
+  'Lead with any raised engine notification. Treat nominal and normal as clear. A session range does not establish the order of events or a trend.',
   'If you cannot identify a cause from the provided fields, say "cause not determinable from telemetry" rather than guessing. Any claim must cite the field that supports it.',
   REPORT_HEADLINE_INSTRUCTION,
   REPORT_BODY_INSTRUCTION,
@@ -153,7 +157,8 @@ export class MaintenanceAnalyzer implements Analyzer<MaintenanceInput> {
 
   buildPrompt(input: MaintenanceInput): PromptPair {
     const { session, telemetry, engineNotifications, batteries } = input;
-    const f = (v: unknown) => fmtNumber(v, { nan: 'n/a (no samples)' });
+    // A normal fuel flow in m3/s rounds to zero at three decimal places.
+    const f = (v: number) => (v !== 0 && Math.abs(v) < 0.001 ? v.toExponential(3) : fmtNumber(v));
 
     const lines: string[] = [];
     lines.push('## Session');
@@ -161,6 +166,13 @@ export class MaintenanceAnalyzer implements Analyzer<MaintenanceInput> {
     lines.push(`Start: ${session.start}`);
     lines.push(`End:   ${session.end}`);
     lines.push(`Duration: ${session.durationSec} s`);
+    lines.push('');
+    lines.push('## Engine notification slots');
+    const slots = Object.entries(engineNotifications);
+    slots.sort(([, a], [, b]) => notificationPriority(b) - notificationPriority(a));
+    for (const [slot, value] of slots) {
+      lines.push(`- ${sanitizeProducerString(slot)}: ${formatNotificationSlot(value)}`);
+    }
     lines.push('');
     lines.push('## Telemetry');
     // Entries rather than keys: the summary the row renders comes back with
@@ -176,15 +188,10 @@ export class MaintenanceAnalyzer implements Analyzer<MaintenanceInput> {
       const unit = unitForPath(path);
       const unitSuffix = unit ? ` ${unit}` : '';
       lines.push(
-        `- ${path}: min=${f(s.min)} max=${f(s.max)} mean=${f(s.mean)}${unitSuffix} count=${f(s.count)} sources=${JSON.stringify(s.sources.map((source) => sanitizeProducerString(source)))}`,
+        `- ${sanitizeProducerString(path)}: min=${f(s.min)} max=${f(s.max)} mean=${f(s.mean)}${unitSuffix} count=${f(s.count)} sources=${JSON.stringify(promptLabels(s.sources))}`,
       );
     }
     if (omitted > 0) lines.push(omittedPathsLine(omitted));
-    lines.push('');
-    lines.push('## Engine notification slots');
-    for (const [slot, value] of Object.entries(engineNotifications)) {
-      lines.push(`- ${sanitizeProducerString(slot)}: ${formatNotificationSlot(value)}`);
-    }
     lines.push('');
     lines.push('## Batteries (end-of-session snapshot)');
     for (const b of batteries) {
@@ -193,8 +200,15 @@ export class MaintenanceAnalyzer implements Analyzer<MaintenanceInput> {
         { label: 'state of charge (session)', summary: b.socSession },
       ]);
     }
-    return { system: this.systemPrompt, user: lines.join('\n') };
+    return boundedPrompt(this.systemPrompt, lines);
   }
+}
+
+function notificationPriority(value: unknown): number {
+  const state = value && typeof value === 'object' && 'state' in value ? value.state : undefined;
+  // Unknown slots follow raised notifications and precede clear slots.
+  const rank = severityRank(state as NotificationState);
+  return rank < 0 ? severityRank('alert') - 0.5 : rank;
 }
 
 // Per-field budgets for a rendered notification slot. Each field is clamped on
@@ -224,7 +238,7 @@ function formatNotificationSlot(value: unknown): string {
     parts.push(`message=${sanitizeForPrompt(v.message, NOTIFICATION_MESSAGE_MAX_CHARS)}`);
   }
   if (Array.isArray(v.method)) {
-    const methods = v.method.map((m) => sanitizeForPrompt(m, NOTIFICATION_METHOD_MAX_CHARS));
+    const methods = promptLabels(v.method, NOTIFICATION_METHOD_MAX_CHARS);
     parts.push(`method=[${methods.join(', ')}]`);
   }
   if (parts.length > 0) return parts.join('; ');
@@ -307,6 +321,10 @@ const UNIT_BY_SUFFIX: ReadonlyArray<readonly [suffix: string, unit: string]> = [
   ['.currentVolume', 'm3'],
   ['.capacity', 'm3'],
   ['.oilPressure', 'Pa'],
+  ['.coolantPressure', 'Pa'],
+  ['.boostPressure', 'Pa'],
+  ['.fuel.pressure', 'Pa'],
+  ['.engineLoad', 'ratio'],
 ];
 
 function unitForPath(path: string): string | null {

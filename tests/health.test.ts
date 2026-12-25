@@ -28,6 +28,25 @@ describe('HealthAnalyzer', () => {
     await cleanupTmpDir(dir);
   });
 
+  it('caps cell lists without crowding out the next bank', async () => {
+    const cells = Object.fromEntries(
+      Array.from({ length: 300 }, (_, i) => [`cell${i}`, { voltage: { value: 3.2 } }]),
+    );
+    app.setSelfPath('electrical.batteries', {
+      large: { ...cells, voltage: { value: 14 } },
+      small: { voltage: { value: 13 } },
+    });
+    const analyzer = new HealthAnalyzer(makeCfg());
+    const input = await analyzer.collectContext(
+      { kind: 'cron', firedAt: new Date() },
+      makeDeps(app, makeBuffer()),
+    );
+    if (!input) throw new Error('Expected battery data');
+    const { user } = analyzer.buildPrompt(input);
+    expect(user).toContain('172 more cells omitted.');
+    expect(user).toContain('### Bank: small');
+  });
+
   it('declares triggers built from the triggers config', () => {
     const a = new HealthAnalyzer(makeCfg());
     const kinds = a.triggers.map((t) => t.kind).sort();
@@ -158,6 +177,9 @@ describe('HealthAnalyzer', () => {
         cells: {
           '1': { voltage: { value: 3.4 } },
           '0': { voltage: { value: 3.39 } },
+          '1bad': { voltage: { value: 0 } },
+          '-1': { voltage: { value: 0 } },
+          '9007199254740993': { voltage: { value: 0 } },
         },
       },
     });

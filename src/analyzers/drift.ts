@@ -1,9 +1,11 @@
 import {
+  boundedPrompt,
   generatedLine,
   REPORT_BODY_INSTRUCTION,
   REPORT_HEADLINE_INSTRUCTION,
   resolveSystemPrompt,
   sanitizeProducerString,
+  TELEMETRY_INSTRUCTION,
 } from '../core/cfg.js';
 import { discoverEngineIds } from '../core/discovery.js';
 import { DAY_MS, fmtNumber, fmtPct } from '../core/format.js';
@@ -42,15 +44,16 @@ export interface DriftCfg extends AnalyzerBaseCfg {
 // system prompt, so customSystemPrompt overrides do not lose any numbers.
 export const DRIFT_DEFAULT_SYSTEM_PROMPT = [
   'You are an experienced marine engine specialist comparing recent engine performance to its longer-term baseline.',
+  TELEMETRY_INSTRUCTION,
   'Units: propulsion.*.revolutions is in Hz (rev/s, the documented Signal K unit for this path: do not convert to rad/s). fuel.rate is in m^3/s. navigation.speedOverGround is in m/s.',
   'The user content gives mean fuel rate and mean speed-over-ground per RPM band for the past week vs the trailing baseline, with percent delta per metric. Band edges are in Hz; 1 Hz = 60 RPM. The exact window lengths in days appear in the data section.',
   'A positive fuel-rate delta means burning more fuel per second in that band than baseline. A negative SOG delta means going slower in that band than baseline.',
   "Do not restate per-session details. That is the maintenance analyzer's job. Focus only on this-week vs baseline drift.",
-  'Identify (1) which band moved most, (2) what the drift suggests: fouled prop, dirty hull, fuel quality, alternator load creep, fuel filter clogging, air filter or intercooler fouling, engine trim, weight changes from fuel/water/gear stowage, or sustained sea state and current effects, or a transducer or sensor issue, (3) whether the magnitude warrants action this season or just monitoring.',
+  'Compare each metric only where both windows have samples. Name the largest supported change and its sample counts. Fuel rate and speed over ground alone cannot distinguish current, load or sea state from a mechanical problem.',
   'If a bin has too few samples, say so rather than guess. If the cause is not determinable from the fields shown, say "cause not determinable from telemetry".',
   REPORT_HEADLINE_INSTRUCTION,
   REPORT_BODY_INSTRUCTION,
-  'Name the engine, the RPM band that drifted most, the magnitude of the change, and a short interpretation of the likely cause.',
+  'Name the engine, the RPM band that drifted most, the magnitude of the change, and what to monitor next without diagnosing a fault.',
 ].join(' ');
 
 type BinKey = 'idle' | 'lowCruise' | 'highCruise' | 'topEnd' | 'wot';
@@ -173,7 +176,7 @@ export class DriftAnalyzer implements Analyzer<DriftInput> {
       }
       lines.push('');
     }
-    return { system: this.systemPrompt, user: lines.join('\n') };
+    return boundedPrompt(this.systemPrompt, lines);
   }
 }
 

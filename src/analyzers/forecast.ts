@@ -1,6 +1,13 @@
 import type { BufferEntry } from '../core/buffer.js';
-import { generatedLine, resolveSystemPrompt } from '../core/cfg.js';
-import { asFiniteNumber, fmtNumber, fmtSigned, HOUR_MS } from '../core/format.js';
+import { boundedPrompt, generatedLine, resolveSystemPrompt } from '../core/cfg.js';
+import {
+  asFiniteNumber,
+  fmtNumber,
+  fmtSigned,
+  HOUR_MS,
+  MINUTE_MS,
+  TRUNCATED_NOTE,
+} from '../core/format.js';
 import {
   AIR_TEMPERATURE_PATH,
   DEW_POINT_PATH,
@@ -132,11 +139,12 @@ export interface ForecastCfg extends AnalyzerBaseCfg {
 // publishOutput depends on (a missing line just falls back to grade 'none').
 export const FORECAST_DEFAULT_SYSTEM_PROMPT = [
   'You are an experienced marine weather forecaster producing a short-term outlook for a vessel from observed environmental trends.',
-  'You have no forecast feed: extrapolate the outlook from how conditions are changing, anchored by the latest observed snapshot, which is a wider-area reading than any single onboard sensor.',
+  'You have observations only. Separate measured changes from tentative implications. Cite the relevant readings, units and time window. Treat gaps and n/a as missing, never as zero or evidence of improvement.',
+  'Do not infer a location, sensor coverage, exact arrival time or a safe passage. State uncertainty when evidence is sparse. Official marine forecasts and warnings take priority.',
   'Units are Signal K SI base units: pressure in Pa (divide by 100 for hPa), temperature and dew point in K, wind speed in m/s, wind direction in radians true, humidity and cloud cover as 0-1 ratios, visibility and cloud ceiling in m.',
   'Weigh the classic leading indicators: barometric tendency (the rate and sign of the pressure change; a fall of 3 hPa or more in 3 hours signals a deepening system), wind veering (a clockwise shift) versus backing (a counter-clockwise shift), and air temperature converging on the dew point (fog or precipitation risk).',
   'When the extension paths are present, also weigh a lowering cloud ceiling, collapsing visibility, a widening gust spread, and precipitation onset: these are strong short-term indicators.',
-  'If only the canonical paths are present, still produce an outlook from pressure tendency, wind shift, and temperature/dew point convergence.',
+  'Use only available indicators. Compare wind directions across north by the shorter arc. A baseline is historical context only.',
   'Grade the outlook on a four-level severity scale: severe (dangerous weather developing, act now), moderate (a notable deterioration is likely), minor (a slight deterioration is possible), none (settled or improving).',
   'Output exactly three parts. The first line must be exactly "SEVERITY: severe", "SEVERITY: moderate", "SEVERITY: minor", or "SEVERITY: none", with nothing else on that line.',
   'The second line is a headline of at most 80 characters: plain, conversational language a person reads at a glance like a phone notification, stating only the single most important takeaway about the outlook, with no statistics and no jargon.',
@@ -149,6 +157,7 @@ interface PathTrend {
   label: string;
   unit: string;
   current: number | null;
+  latestAgeMinutes?: number;
   // Hourly means over the trend window, oldest bucket first. null where a
   // bucket holds no numeric sample.
   buckets: Array<number | null>;
@@ -227,6 +236,7 @@ export class ForecastAnalyzer implements Analyzer<ForecastInput> {
       const entries = buffer.slice(path, windowStart, firedMs);
       windowEntries.set(path, entries);
       for (const e of entries) {
+        if (asFiniteNumber(e.value) == null) continue;
         if (oldestTs == null || e.ts < oldestTs) oldestTs = e.ts;
       }
     }
@@ -242,12 +252,16 @@ export class ForecastAnalyzer implements Analyzer<ForecastInput> {
         family: familyForPath(path),
         label: meta?.label ?? path,
         unit: meta?.unit ?? '',
-        current: latest ? asFiniteNumber(latest.value) : null,
+        // Only the final hourly bucket can support a present-tense claim.
+        current: latest && latest.ts >= firedMs - HOUR_MS ? asFiniteNumber(latest.value) : null,
+        latestAgeMinutes: latest ? Math.floor((firedMs - latest.ts) / MINUTE_MS) : undefined,
         buckets: bucketMeans(entries, windowStart, path === WIND_DIRECTION_PATH),
         baselineMean: baseline.get(path) ?? null,
       };
     });
 
+    // A historical mean alone cannot establish recovery from a standing warning.
+    if (!trends.some((t) => t.current != null)) return null;
     return {
       generatedAt: new Date(firedMs).toISOString(),
       trendWindowHours: TREND_WINDOW_HOURS,
@@ -262,7 +276,7 @@ export class ForecastAnalyzer implements Analyzer<ForecastInput> {
     const lines: string[] = [];
     lines.push(generatedLine(input.generatedAt));
     lines.push(
-      `Trend window: last ${input.trendWindowHours}h of observations, shown as hourly means oldest to newest.`,
+      `Trend window: last ${input.trendWindowHours}h of observations, shown as hourly means of retained observations oldest to newest. Now uses only the final hour. A dash marks a missing mean.`,
     );
     lines.push(
       input.pressureTendencyHpa == null
@@ -288,7 +302,7 @@ export class ForecastAnalyzer implements Analyzer<ForecastInput> {
       appendTrendLines(lines, extension);
     }
 
-    return { system: this.systemPrompt, user: lines.join('\n') };
+    return boundedPrompt(this.systemPrompt, lines);
   }
 
   async publishOutput(
@@ -299,6 +313,9 @@ export class ForecastAnalyzer implements Analyzer<ForecastInput> {
     input: ForecastInput,
   ): Promise<void> {
     const { grade, body, severityLineParsed } = parseForecast(text);
+    if (!body || body === TRUNCATED_NOTE) {
+      throw new Error('Forecast response contains no outlook after the severity line');
+    }
     if (!severityLineParsed) {
       deps.logger.debug(
         'forecast: LLM reply had no valid SEVERITY line; it raises no alarm and clears none',
@@ -313,7 +330,7 @@ export class ForecastAnalyzer implements Analyzer<ForecastInput> {
       );
     }
     await deps.publisher.publishOnPath(
-      body.length > 0 ? body : text.trim(),
+      body,
       { analyzerId: this.id, ctx, run },
       {
         path: notificationReportPath(this.id),
@@ -357,7 +374,7 @@ function hasCorroboratingTelemetry(input: ForecastInput): boolean {
 // small change it is. null when the window holds fewer than two buckets.
 function windShiftRad(byPath: ReadonlyMap<string, PathTrend>): number | null {
   const buckets = byPath.get(WIND_DIRECTION_PATH)?.buckets;
-  if (!buckets) return null;
+  if (!buckets || buckets.at(-1) == null) return null;
   const populated = buckets.filter((b): b is number => b != null);
   const first = populated[0];
   const last = populated[populated.length - 1];
@@ -372,7 +389,7 @@ function windShiftRad(byPath: ReadonlyMap<string, PathTrend>): number | null {
 function dewPointSpreadK(byPath: ReadonlyMap<string, PathTrend>): number | null {
   const air = byPath.get(AIR_TEMPERATURE_PATH)?.current;
   const dew = byPath.get(DEW_POINT_PATH)?.current;
-  if (air == null || dew == null) return null;
+  if (air == null || dew == null || dew > air) return null;
   return air - dew;
 }
 
@@ -469,6 +486,7 @@ function appendTrendLines(lines: string[], trends: ReadonlyArray<PathTrend>): vo
     // the one prompt whose answer decides a notification state. Nothing that
     // writable belongs in it.
     const parts = [`now=${fmtNumber(t.current)}`, `hourly=[${hourly}]`];
+    if (t.latestAgeMinutes != null) parts.push(`last sample=${t.latestAgeMinutes} min ago`);
     if (t.baselineMean != null) parts.push(`baseline=${fmtNumber(t.baselineMean)}`);
     lines.push(`- ${t.label} (${t.path}) [${t.unit}]: ${parts.join('; ')}`);
   }

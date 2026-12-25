@@ -9,6 +9,8 @@ interface OpenRouterCfg {
   referer: string;
   title: string;
   random?: () => number;
+  // Only the synthetic benchmark opts in, after checking model support.
+  reasoningEffort?: 'low';
   fallbackModels?: string[];
   provider?: ProviderRoutingCfg;
 }
@@ -17,14 +19,9 @@ interface CompleteArgs {
   system: string;
   user: string;
   abortSignal?: AbortSignal;
-  // Asked before each retry, with `timedOut` set when the attempt that just
-  // failed was the client's own request timeout rather than an HTTP status.
-  // That distinction matters to the caller's spend accounting: a timeout
-  // abandons a request the provider may already have billed, while a 429 or a
-  // gateway fault produced no generation at all. Returning false ends the
-  // ladder and throws the failure that prompted the retry. Absent, every
-  // attempt up to MAX_RETRIES runs.
-  beforeRetry?(previous: { timedOut: boolean }): Promise<boolean>;
+  // A timeout or unreadable 200 can hide a billed generation. Give the
+  // caller a chance to reserve another call or stop the retry ladder.
+  beforeRetry?(previous: { mayHaveBeenBilled: boolean }): Promise<boolean>;
 }
 
 export interface CompleteResult {
@@ -32,6 +29,7 @@ export interface CompleteResult {
   model: string;
   // True when the model stopped at the length limit, so the text is cut short.
   truncated?: boolean;
+  costUnavailable?: boolean;
   usage: {
     promptTokens: number;
     completionTokens: number;
@@ -83,10 +81,8 @@ interface ApiErrorBody {
 }
 
 // Statuses worth a retry on the status alone: rate limiting and gateway/server
-// faults. 502 (chosen provider down) stays retryable. 503 is classified by
-// the error body instead, see isTransient. Every other non-200 status is
-// terminal and throws without a retry.
-const TRANSIENT_STATUSES = new Set([429, 500, 502, 504]);
+// faults. 402 requires Retry-After, and 503 depends on the error body.
+const TRANSIENT_STATUSES = new Set([408, 429, 500, 502, 504]);
 
 // OpenRouter answers 503 for two different things. An overloaded provider is
 // transient and carries Retry-After; the body marks it with this error_type.
@@ -119,22 +115,19 @@ const MAX_RETRIES = 3;
 const MAX_COMPLETION_TOKENS = 8000;
 
 // AbortSignal.timeout rejects with a DOMException named TimeoutError, which is
-// how a request the client gave up on is told apart from a transport fault that
-// never reached the provider (a TypeError from fetch). Only the former can have
-// left a generation running, and billing, upstream.
+// how a request the client gave up on is told apart from a transport fault
+// such as a DNS failure. A failed body read after 200 is handled separately.
 const TIMEOUT_ERROR_NAME = 'TimeoutError';
 
 // One attempt's terminal outcome: either a usable result, or a retry signal
-// carrying the error to throw once the retry budget is exhausted. `timedOut`
-// marks the client's own request timeout, the one retry the caller may have to
-// pay for; see CompleteArgs.beforeRetry.
+// carrying the error to throw once the retry budget is exhausted.
 type Attempt =
   | { kind: 'result'; result: CompleteResult }
   | {
       kind: 'retry';
       error: OpenRouterError;
       retryAfterMs: number | null;
-      timedOut: boolean;
+      mayHaveBeenBilled: boolean;
     };
 
 export class OpenRouterClient {
@@ -154,15 +147,15 @@ export class OpenRouterClient {
     // against the primary so a copy-pasted slug does not appear twice, nor
     // reach the request body wearing its stray spaces.
     const fallbacks = (cfg.fallbackModels ?? []).map((m) => m.trim()).filter((m) => m !== '');
+    const models = [...new Set([cfg.model, ...fallbacks])];
     const provider = this.buildProvider();
     this.requestFields = {
       max_tokens: MAX_COMPLETION_TOKENS,
-      ...(fallbacks.length > 0
-        ? { models: [...new Set([cfg.model, ...fallbacks])] }
-        : { model: cfg.model }),
+      ...(cfg.reasoningEffort ? { reasoning: { effort: cfg.reasoningEffort } } : {}),
+      ...(models.length > 1 ? { models } : { model: cfg.model }),
       ...(provider ? { provider } : {}),
     };
-    this.usesAnthropicModel = [cfg.model, ...fallbacks].some((m) => m.startsWith('anthropic/'));
+    this.usesAnthropicModel = models.some((m) => m.startsWith('anthropic/'));
   }
 
   private buildSystemMessage(system: string): unknown {
@@ -183,11 +176,22 @@ export class OpenRouterClient {
     if (!p) return undefined;
     const out: Record<string, unknown> = {};
     if (p.sort) out.sort = p.sort;
-    if (p.maxPrice) out.max_price = p.maxPrice;
+    if (p.maxPrice) {
+      const { prompt, completion, request } = p.maxPrice;
+      out.max_price = { prompt, completion, request };
+    }
     if (p.allowFallbacks !== undefined) out.allow_fallbacks = p.allowFallbacks;
     if (p.dataCollection) out.data_collection = p.dataCollection;
     if (p.zdr !== undefined) out.zdr = p.zdr;
     return Object.keys(out).length > 0 ? out : undefined;
+  }
+
+  // The preview and the actual POST share this allowlist. Never return headers.
+  requestBody(args: Pick<CompleteArgs, 'system' | 'user'>): Record<string, unknown> {
+    return {
+      ...this.requestFields,
+      messages: [this.buildSystemMessage(args.system), { role: 'user', content: args.user }],
+    };
   }
 
   async complete(args: CompleteArgs): Promise<CompleteResult> {
@@ -196,7 +200,10 @@ export class OpenRouterClient {
       if (outcome.kind === 'result') return outcome.result;
       if (attempt >= MAX_RETRIES) throw outcome.error;
       // The caller gets the last word on whether another attempt is affordable.
-      if (args.beforeRetry && !(await args.beforeRetry({ timedOut: outcome.timedOut }))) {
+      if (
+        args.beforeRetry &&
+        !(await args.beforeRetry({ mayHaveBeenBilled: outcome.mayHaveBeenBilled }))
+      ) {
         throw outcome.error;
       }
       // delay() rejects with the caller's abort reason if the signal trips
@@ -223,10 +230,7 @@ export class OpenRouterClient {
             'HTTP-Referer': this.cfg.referer,
             'X-OpenRouter-Title': this.cfg.title,
           },
-          body: JSON.stringify({
-            ...this.requestFields,
-            messages: [this.buildSystemMessage(args.system), { role: 'user', content: args.user }],
-          }),
+          body: JSON.stringify(this.requestBody(args)),
         },
         this.cfg.requestTimeoutMs,
         args.abortSignal,
@@ -236,32 +240,44 @@ export class OpenRouterClient {
     }
 
     if (res.status === 200) {
-      let body: ApiResponse;
+      let body: ApiResponse | null;
       try {
         body = (await res.json()) as ApiResponse;
       } catch (err) {
         // The timeout firing mid-body-read, or a truncated/malformed
         // payload: same transient treatment as a failed fetch.
-        return transportRetry(args, err);
+        return transportRetry(args, err, true);
+      }
+      if (!body || typeof body !== 'object') {
+        throw new OpenRouterError(200, 'invalid completion response');
       }
       const failure = failureInside(body);
       if (failure) {
-        const status = typeof failure.code === 'number' ? failure.code : PROVIDER_FAILED_STATUS;
-        return failedAttempt(status, failure, null);
+        const code = Number(failure.code);
+        const status =
+          Number.isInteger(code) && code >= 400 && code < 600 ? code : PROVIDER_FAILED_STATUS;
+        return failedAttempt(status, failure, res.headers);
       }
       const choice = body.choices?.[0];
       const text = choice?.message?.content ?? '';
-      if (text.trim() === '') {
+      if (typeof text !== 'string' || text.trim() === '') {
         // Surface finish_reason (e.g. 'length', 'content_filter') so an empty
         // 200 is diagnosable rather than an opaque "empty completion".
         const reason = choice?.finish_reason ? ` (finish_reason: ${choice.finish_reason})` : '';
-        throw new OpenRouterError(200, `empty completion${reason}`, body);
+        throw new OpenRouterError(200, `empty completion${reason}`);
+      }
+      // Only a complete response or explicitly marked truncation can be a
+      // report. Some compatible endpoints omit finish_reason altogether.
+      const finish = choice?.finish_reason;
+      if (finish !== undefined && finish !== 'stop' && finish !== 'length') {
+        throw new OpenRouterError(200, `unusable completion (finish_reason: ${String(finish)})`);
       }
       const u = body.usage ?? {};
       return {
         kind: 'result',
         result: {
           text,
+          ...(typeof u.cost === 'number' ? {} : { costUnavailable: true }),
           model: body.model ?? this.cfg.model,
           truncated: choice?.finish_reason === 'length',
           usage: {
@@ -276,11 +292,7 @@ export class OpenRouterClient {
     }
 
     const errBody = await safeJson(res);
-    return failedAttempt(
-      res.status,
-      errBody?.error ?? {},
-      parseRetryAfter(res.headers.get('retry-after')),
-    );
+    return failedAttempt(res.status, errBody?.error ?? {}, res.headers);
   }
 }
 
@@ -298,18 +310,27 @@ function failureInside(body: ApiResponse): ApiError | null {
 
 // One failed attempt: a retry signal when the failure is worth another try, and
 // a throw when it is not. Neither kind is billed, so the retry is free.
-function failedAttempt(status: number, failure: ApiError, retryAfterMs: number | null): Attempt {
+function failedAttempt(status: number, failure: ApiError, headers: Headers): Attempt {
+  let retryAfterMs = parseRetryAfter(headers.get('retry-after'));
+  if (status === 429 && retryAfterMs == null) {
+    const reset = Number(headers.get('x-ratelimit-reset'));
+    if (Number.isSafeInteger(reset) && reset > 0) retryAfterMs = Math.max(0, reset - Date.now());
+  }
   const { metadata } = failure;
-  const message = failure.message ?? `HTTP ${status}`;
+  const message = typeof failure.message === 'string' ? failure.message : `HTTP ${status}`;
   const errorType = typeof metadata?.error_type === 'string' ? metadata.error_type : undefined;
-  if (!isTransient(status, errorType)) {
+  const temporaryBudgetLimit = status === 402 && retryAfterMs !== null;
+  if (
+    headers.get('x-should-retry')?.toLowerCase() === 'false' ||
+    (!temporaryBudgetLimit && !isTransient(status, errorType))
+  ) {
     throw new OpenRouterError(status, terminalMessage(status, message), metadata);
   }
   return {
     kind: 'retry',
     error: new OpenRouterError(status, message, metadata),
     retryAfterMs,
-    timedOut: false,
+    mayHaveBeenBilled: false,
   };
 }
 
@@ -332,16 +353,14 @@ function terminalMessage(status: number, message: string): string {
 // Classify a thrown fetch or body-read error. A caller-requested abort
 // propagates untouched; anything else (a transport fault or the internal
 // timeout abort) becomes a transient retry signal.
-function transportRetry(args: CompleteArgs, err: unknown): Attempt {
+function transportRetry(args: CompleteArgs, err: unknown, receivedOk = false): Attempt {
   if (args.abortSignal?.aborted) throw err;
   const message = err instanceof Error ? err.message : String(err);
   return {
     kind: 'retry',
     error: new OpenRouterError(0, message),
     retryAfterMs: null,
-    // The request timeout, or that timeout firing mid-body-read: both abandon
-    // a generation the provider may have finished and billed.
-    timedOut: err instanceof Error && err.name === TIMEOUT_ERROR_NAME,
+    mayHaveBeenBilled: receivedOk || (err instanceof Error && err.name === TIMEOUT_ERROR_NAME),
   };
 }
 

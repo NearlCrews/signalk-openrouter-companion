@@ -1,7 +1,9 @@
 import {
   BATTERY_SI_UNITS_INSTRUCTION,
+  boundedPrompt,
   resolveSystemPrompt,
   sanitizeProducerString,
+  TELEMETRY_INSTRUCTION,
 } from '../core/cfg.js';
 import { clampAtWord, compositeKey, fmtPercent, fmtRatio, fmtUnit } from '../core/format.js';
 import {
@@ -29,9 +31,6 @@ import { ANALYZER_TITLES } from './ids.js';
 // PGN 126985 (Alert Text Description) is the field chartplotters display.
 // Real-world caps observed across MFDs (Raymarine Axiom ~60, B&G Zeus ~70,
 // Furuno TZTouch ~80, Garmin ~72), so 64 chars is the safe headline budget.
-// The chartplotter alert and the SK notification value both carry this
-// truncated headline; the JSONL log keeps the full LLM text (passed
-// separately as `logText` to publishOnPath).
 const MAX_ALERT_MESSAGE_CHARS = 64;
 
 function truncateForN2K(message: string): string {
@@ -70,12 +69,8 @@ function withRecoveries(events: ReadonlyArray<string>): string[] {
 
 export type AlertCfg = AnalyzerBaseCfg;
 
-// The recovery headline, or null for an event that raises an alert.
-function recoveryText(
-  bankId: string,
-  event: NonNullable<TriggerCtx['batteryEvent']>,
-): string | null {
-  const bank = sanitizeProducerString(bankId);
+function eventText(bankId: string, event: NonNullable<TriggerCtx['batteryEvent']>): string {
+  const bank = clampAtWord(sanitizeProducerString(bankId), 22, { ellipsis: true });
   switch (event.subkind) {
     case 'low-soc-exit':
       return `${bank} state of charge recovered: ${fmtPercent(event.soc)}`;
@@ -85,21 +80,21 @@ function recoveryText(
       return event.imbalanceV
         ? `${bank} cell imbalance cleared: ${fmtUnit(event.imbalanceV, 'V', { digits: 2 })}`
         : `${bank} cell imbalance cleared`;
-    default:
-      return null;
+    case 'low-soc-enter':
+      return `${bank} low state of charge: ${fmtPercent(event.soc)}`;
+    case 'cell-imbalance-enter':
+      return `${bank} cell imbalance: ${fmtUnit(event.imbalanceV, 'V')}`;
   }
 }
 
-// Built once at module load using the MAX_ALERT_MESSAGE_CHARS constant so
-// bumping the constant updates the prompt automatically. Custom overrides
-// see whatever budget the operator typed.
 export const ALERTS_DEFAULT_SYSTEM_PROMPT = [
   'You are a marine electrical specialist reading raw battery telemetry from a Signal K server.',
-  'A battery bank just crossed a state threshold.',
-  `Write a very short headline (under ${MAX_ALERT_MESSAGE_CHARS} characters) that will display on a chartplotter's NMEA 2000 alert. Lead with the bank id and what crossed, e.g., "House SoC 38%" or "Starter cell imbalance 0.12 V".`,
+  TELEMETRY_INSTRUCTION,
+  'A battery bank just crossed a state threshold. Use the triggering measurement for the crossing, even if the later snapshot differs. Do not claim recovery or diagnose a cause.',
+  'Add context to the local alarm for the historical log. Identify the bank and measurement, then summarize any relevant snapshot values.',
   BATTERY_SI_UNITS_INSTRUCTION,
   'Stick to facts present in the data. Do not speculate beyond the numbers.',
-  'Output is rendered on a chartplotter and in the Signal K data browser. Plain prose, no markdown, no headers, no bullets. One short sentence.',
+  'Plain prose, no markdown, no headers, no bullets. At most two short sentences.',
 ].join(' ');
 
 export interface AlertInput extends AnalysisInput {
@@ -131,28 +126,24 @@ export class AlertAnalyzer implements Analyzer<AlertInput> {
     this.systemPrompt = resolveSystemPrompt(cfg.customSystemPrompt, ALERTS_DEFAULT_SYSTEM_PROMPT);
   }
 
-  // One run subject per (bank, alert kind). That pair is exactly what
-  // batteryAlertPath builds, so two banks crossing the same threshold inside
-  // one LLM call window are independent runs and neither is lost. Enter and
-  // exit deliberately share a key: they publish on the same path and the same
-  // `signalk-nmea2000-emitter-cannon` cache slot, so serializing them is what
-  // stops a recovery from overtaking the alert it clears. A run with no battery
-  // event (a manual fire) has no subject and falls back to the analyzer id.
+  // Limit concurrent log enrichment per bank and kind.
   runKey(ctx: TriggerCtx): string | null {
     const subkind = ctx.batteryEvent?.subkind;
     if (!subkind || !ctx.bankId) return null;
     return compositeKey(ctx.bankId, ALERT_ROUTING[subkind].kind);
   }
 
-  // A recovery clears a standing audible alert, so it must not depend on the
-  // model: with OpenRouter unreachable or the day's calls spent, the alert would
-  // otherwise sound until the bank happened to leave and re-enter the band.
-  async publishDirect(ctx: TriggerCtx, deps: AnalyzerDeps): Promise<boolean> {
-    if (!ctx.batteryEvent || !ctx.bankId) return false;
-    const text = recoveryText(ctx.bankId, ctx.batteryEvent);
-    if (text === null) return false;
-    await this.publishEvent(text, ctx.batteryEvent.subkind, ctx.bankId, ctx, deps);
-    return true;
+  async publishDirect(ctx: TriggerCtx, deps: AnalyzerDeps): Promise<boolean | 'enrich'> {
+    if (ctx.kind !== 'battery-event' || !ctx.batteryEvent || !ctx.bankId) return false;
+    const { kind, state } = ALERT_ROUTING[ctx.batteryEvent.subkind];
+    const path = batteryAlertPath(ctx.bankId, kind);
+    const text = eventText(ctx.bankId, ctx.batteryEvent);
+    await deps.publisher.publishOnPath(
+      truncateForN2K(text),
+      { analyzerId: this.id, ctx },
+      { path, state, alertId: alertIdFor(path), logText: text },
+    );
+    return state === 'alert' ? 'enrich' : true;
   }
 
   async collectContext(ctx: TriggerCtx, deps: AnalyzerDeps): Promise<AlertInput | null> {
@@ -182,7 +173,7 @@ export class AlertAnalyzer implements Analyzer<AlertInput> {
     lines.push(`Current now: ${fmtUnit(snap.current, 'A')}`);
     lines.push(`SoC now: ${fmtRatio(snap.stateOfCharge)}`);
     if (snap.cycles != null) lines.push(`Cycles: ${snap.cycles}`);
-    return { system: this.systemPrompt, user: lines.join('\n') };
+    return boundedPrompt(this.systemPrompt, lines);
   }
 
   async publishOutput(
@@ -199,26 +190,9 @@ export class AlertAnalyzer implements Analyzer<AlertInput> {
       deps.logger.error('alerts.publishOutput: missing subkind or bankId; discarding result');
       return;
     }
-    await this.publishEvent(text, subkind, bankId, ctx, deps, run);
-  }
-
-  private async publishEvent(
-    text: string,
-    subkind: BatteryEventKind,
-    bankId: string,
-    ctx: TriggerCtx,
-    deps: AnalyzerDeps,
-    run?: PublishRunMeta,
-  ): Promise<void> {
-    const { kind, state } = ALERT_ROUTING[subkind];
-    const path = batteryAlertPath(bankId, kind);
-    // Truncated headline for the chartplotter alert (PGN 126985); full LLM
-    // text into the JSONL log so an operator reviewing history reads the
-    // reasoning behind the alert, not just the headline.
-    await deps.publisher.publishOnPath(
-      truncateForN2K(text),
+    await deps.publisher.logOnly(
+      `Context for ${sanitizeProducerString(bankId)} ${subkind} at ${ctx.firedAt.toISOString()}: ${text}`,
       { analyzerId: this.id, ctx, run },
-      { path, state, alertId: alertIdFor(path), logText: text },
     );
   }
 }

@@ -283,19 +283,26 @@ type PluginUiSchema = Record<string, unknown>;
 // The SK admin UI wrapper sets the outer title to a single space and ignores
 // the outer `required` array, so the top-level `title` on this schema is
 // always dropped. The inner `description` IS rendered as the form preamble
-// and is the place to put user-facing copy; the inner `openrouter.required`
-// remains the load-bearing required declaration.
+// and is the place to put user-facing copy.
 function buildSchemaInner(): PluginSchema {
   return {
     type: 'object',
     description:
-      'OpenRouter-powered analyzers for Signal K: engine maintenance reports, daily battery health summaries, battery threshold alerts, monthly battery aging trends, weekly engine performance drift, sensor-liveness monitoring, and short-term weather outlooks. Each analyzer can be independently enabled and configured below. The only required field is your OpenRouter API key. Disabling any "Enable ..." or "Run on a schedule" toggle clears the gated fields below it, so save first if you want to keep a custom value.',
+      'OpenRouter-powered analyzers for Signal K: engine maintenance reports, daily battery health summaries, battery threshold alerts, monthly battery aging trends, weekly engine performance drift, sensor-liveness monitoring, and short-term weather outlooks. Each analyzer can be independently enabled and configured below. Cloud reports require your OpenRouter API key. Disabling any "Enable ..." or "Run on a schedule" toggle clears the gated fields below it, so save first if you want to keep a custom value.',
     properties: {
       openrouter: {
         type: 'object',
         title: 'OpenRouter',
-        required: ['apiKey'],
+        anyOf: [
+          { required: ['apiKey'] },
+          { required: ['localOnly'], properties: { localOnly: { const: true } } },
+        ],
         properties: {
+          localOnly: {
+            type: 'boolean',
+            title: 'Local mode (battery alerts and previews only)',
+            default: false,
+          },
           apiKey: {
             type: 'string',
             title: 'API Key',
@@ -550,7 +557,7 @@ function buildSchemaInner(): PluginSchema {
                 type: 'integer',
                 title: 'Long window (days)',
                 description:
-                  'How far back to look for the longer-term aging window. Default 90. The longer window provides a more stable baseline for the projection to 80 percent of nominal capacity.',
+                  'How far back to look for the longer-term aging window. Default 90. Compare the longer trend with recent capacity changes and cycle counts.',
                 default: DEFAULT_OPTIONS.analyzers.aging.longWindowDays,
                 ...boundsOf(ANALYZER_BOUNDS.aging.longWindowDays),
               },
@@ -575,7 +582,7 @@ function buildSchemaInner(): PluginSchema {
           alerts: analyzerSchemaNode({
             id: 'alerts',
             description:
-              'Sends notifications when state-of-charge or cell-balance crosses configured thresholds. Note: the alert text is written by an OpenRouter call, so a crossing is reported only when the call succeeds and the shared daily budget (Max OpenRouter calls per day) is not yet exhausted. If the budget is spent or OpenRouter is unreachable, a crossing may not raise a notification. A recovery always clears its alert, without a call and whether or not its event is selected. Do not rely on this as your sole battery safety alarm; pair it with a hardware or BMS alarm, and set the daily budget high enough to cover your expected crossings.',
+              'Battery crossings and recoveries publish locally, even when offline or out of calls. In cloud mode a successful call adds a historical note only. Keep an independent hardware or BMS alarm.',
             enabledTitle: 'Enable battery threshold alerts',
             settings: {
               lowSocPercent: {
@@ -679,7 +686,7 @@ function triggerUiSchema(opts: {
 function buildUiSchemaInner(): PluginUiSchema {
   return {
     openrouter: {
-      'ui:order': ['apiKey', 'model', 'maxCallsPerDay', 'fallbackModels', 'provider'],
+      'ui:order': ['localOnly', 'apiKey', 'model', 'maxCallsPerDay', 'fallbackModels', 'provider'],
       apiKey: {
         'ui:widget': 'password',
         'ui:autocomplete': 'off',

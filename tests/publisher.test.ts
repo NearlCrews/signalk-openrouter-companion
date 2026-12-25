@@ -232,6 +232,23 @@ describe('ReportPublisher', () => {
     expect(entry.totalTokens).toBeUndefined();
   });
 
+  it('holds a real audible warn across failure and failure cleanup', async () => {
+    const ctx = { kind: 'cron' as const, firedAt: new Date() };
+    const path = 'notifications.openrouter-companion.forecast.report';
+    await publisher.publishOnPath(
+      'Weather deteriorating',
+      { analyzerId: 'forecast', ctx },
+      { path, state: 'warn' },
+    );
+    await publisher.publishFailure('forecast', ctx, new Error('HTTP 429'));
+    publisher.clearFailure('forecast');
+    expect(app.published).toHaveLength(1);
+    expect(firstNotificationValue(app.published[0]?.delta)).toMatchObject({
+      state: 'warn',
+      method: ['visual', 'sound'],
+    });
+  });
+
   it('does not lower a standing alarm on the path when a later run fails', async () => {
     // The forecast analyzer publishes its outlook and its failures on the same
     // path, so a rate-limited call hours after a gale alarm would otherwise
@@ -256,7 +273,7 @@ describe('ReportPublisher', () => {
   it('publishes a failure over a report that does not outrank it, and republishes after', async () => {
     // A `warn` failure outranks the `alert` a minor outlook publishes, and
     // outranks the failure standing on the path from the previous run, so
-    // neither is held: only a live alarm or emergency is.
+    // neither is held: a live warn or higher is.
     const ctx = { kind: 'cron' as const, firedAt: new Date('2026-05-10T10:00:00Z') };
     const path = 'notifications.openrouter-companion.forecast.report';
     await publisher.publishOnPath(

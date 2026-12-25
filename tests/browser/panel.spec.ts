@@ -35,6 +35,23 @@ test('shows a standalone compatibility notice when native CSS scope is unavailab
   await expect(page.locator('[data-snui-root]')).toHaveCount(0);
 });
 
+test('saves local mode without a key and keeps manual model runs off', async ({ page }) => {
+  await page.getByRole('button', { name: 'Add API key' }).click();
+  await page.getByRole('checkbox', { name: /Local mode/ }).check();
+  await expect(page.getByText('OpenRouter setup required')).toBeHidden();
+  await page.getByRole('button', { name: 'Analyzers' }).click();
+  await page.getByRole('button', { name: /Maintenance Advisor/ }).click();
+  await expect(page.getByRole('button', { name: /Fire now for Maintenance/ })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  await saveButton(page).click();
+  await expect(page.locator('body')).toHaveAttribute(
+    'data-saved-configuration',
+    /"localOnly":true/,
+  );
+});
+
 test('loads the production remote and completes the save flow', async ({ page }) => {
   test.setTimeout(90_000);
   const panelRoot = page.locator('[data-snui-root]');
@@ -279,6 +296,10 @@ test('edits the scheduled fields and both drawers of an analyzer', async ({ page
     'This analyzer is already using the built-in default, so there is nothing to reset.',
   );
   await prompt.fill('Fixture prompt override.');
+  await page.getByRole('button', { name: 'Preview saved request' }).click();
+  await expect(page.getByRole('textbox', { name: 'Request body' })).toHaveValue(/fixture-model/);
+  await expect(page.getByText(/Manual snapshot/)).toContainText('data_collection');
+  await expect(page.getByText(/Manual snapshot/)).not.toContainText('zdr');
   await expect(reset).not.toHaveAttribute('aria-disabled', 'true');
   await reset.click();
   await expect(prompt).toHaveValue('Summarize the vessel data.');

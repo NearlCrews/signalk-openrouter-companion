@@ -1,6 +1,6 @@
 import type { Analyzer, AnalyzerDeps } from '../analyzers/Analyzer.js';
 import type { AnalyzerId } from '../analyzers/ids.js';
-import { compositeKey } from './format.js';
+import { compositeKey, TRUNCATED_NOTE } from './format.js';
 import type { HistoryProvider } from './history.js';
 import { stringify } from './logger.js';
 import type { RunOutcome, TriggerCtx, TriggerKind, TriggerSpec } from './triggerContext.js';
@@ -18,10 +18,6 @@ export type { RunOutcome } from './triggerContext.js';
 // replayable kinds rather than the droppable ones keeps a future event kind on
 // the safe side of the guard by default.
 export const REPLAYABLE_TRIGGER_KINDS: ReadonlySet<TriggerKind> = new Set(['cron', 'put']);
-
-// Added below a report the model did not finish, so a reader of the log knows
-// the rest is missing rather than unsaid.
-const TRUNCATED_NOTE = '[The model reached its length limit, so this report is cut short.]';
 
 // One deferred trigger, held until the run it landed on settles.
 interface DeferredRun {
@@ -70,11 +66,35 @@ export class TriggerRouter {
     this.deps.setError?.(`${a.title} run failed: ${stringify(err)}`);
   }
 
-  private recordSuccess(a: Analyzer, key: string): void {
+  // Finding another sensor ends the startup wait but says nothing about a
+  // failed analyzer or the remaining budget.
+  noteDiscovery(): void {
+    if (this.lastStatus == null && this.failing.size === 0) {
+      this.setStatus(this.deps.okStatus ?? 'Running');
+    }
+  }
+
+  private recordSuccess(a: Analyzer, key: string, direct = false): void {
+    if (this.deps.signal?.aborted) return;
     const keys = this.failing.get(a.id);
-    if (!keys?.delete(key) || keys.size > 0) return;
-    this.failing.delete(a.id);
-    this.deps.publisher.clearFailure(a.id);
+    const recovered = keys?.delete(key);
+    if (recovered && keys?.size === 0) {
+      this.failing.delete(a.id);
+      this.deps.publisher.clearFailure(a.id);
+    }
+    if (this.failing.size > 0) {
+      if (recovered) {
+        this.lastStatus = null;
+        this.deps.setError?.(
+          `Unresolved analyzer failures: ${[...this.failing.keys()].join(', ')}`,
+        );
+      }
+      return;
+    }
+    // A direct recovery bypasses the call cap and cannot prove it reset.
+    if (!direct || (recovered && this.lastStatus == null)) {
+      this.setStatus(this.deps.okStatus ?? 'Running');
+    }
   }
 
   // Run every analyzer with a trigger matching this event: an engine stop, a
@@ -90,6 +110,13 @@ export class TriggerRouter {
     return settled.map((result) => (result.status === 'fulfilled' ? result.value : 'failed'));
   }
 
+  // No dispatch, publication, budget reservation, or completion.
+  async preview(a: Analyzer, ctx: TriggerCtx): Promise<Record<string, unknown> | null> {
+    const input = await a.collectContext(ctx, this.deps);
+    if (!input || this.deps.signal?.aborted) return null;
+    return this.deps.llm.requestBody(a.buildPrompt(input));
+  }
+
   // Run a single analyzer by id, bypassing trigger matching. The REST fire
   // endpoint names the analyzer directly, so it must run regardless of which
   // triggers the analyzer has enabled.
@@ -99,26 +126,12 @@ export class TriggerRouter {
     return this.runOne(a, ctx);
   }
 
-  // The identity one run serializes on: the analyzer id, plus the subject the
-  // analyzer names for this trigger. Most analyzers name none, so their key is
-  // the bare id and the guard behaves exactly as it always has. `alerts` names
-  // the (bank, alert kind) pair, which is the Signal K path the alert publishes
-  // on, so two banks never contend while an alert and its recovery still share
-  // one key and cannot publish out of order.
   private runKeyFor(a: Analyzer, ctx: TriggerCtx): string {
     const subject = a.runKey?.(ctx);
     return subject ? compositeKey(a.id, subject) : a.id;
   }
 
-  // A trigger that landed on an in-flight run of the same subject. A cron fire
-  // or a PUT is skipped, which is the guard's documented purpose: the schedule
-  // comes round again and the operator can press again, so a second budget call
-  // and a second report for one event buy nothing. An event trigger is deferred
-  // instead, because its producer has already cleared the state that raised it:
-  // a dropped `low-soc-exit` never comes back, and the audible alert it would
-  // have cleared stays Active until the bank happens to re-enter and re-exit
-  // the band. One slot per key, newest wins, so a burst of events for one
-  // subject collapses to the latest state rather than queueing behind it.
+  // Only model work is serialized. Keep the newest non-replayable event.
   private deferOrSkip(a: Analyzer, ctx: TriggerCtx, key: string): RunOutcome {
     if (REPLAYABLE_TRIGGER_KINDS.has(ctx.kind)) {
       this.deps.logger.debug(`${a.id}: a run is already in flight, skipping this trigger`);
@@ -153,22 +166,32 @@ export class TriggerRouter {
 
   private async runOne(a: Analyzer, ctx: TriggerCtx): Promise<RunOutcome> {
     const key = this.runKeyFor(a, ctx);
-    if (this.inFlight.has(key)) return this.deferOrSkip(a, ctx, key);
-    this.inFlight.add(key);
+    let ownsRun = false;
+    let local = false;
     try {
-      if (await a.publishDirect?.(ctx, this.deps)) {
-        this.recordSuccess(a, key);
-        return 'reported';
+      if (this.deps.signal?.aborted) return 'aborted';
+      // Local deltas go out synchronously before the first log write awaits.
+      // A late model answer may append context, never touch the alert path.
+      if (a.publishDirect) {
+        const direct = await a.publishDirect(ctx, this.deps);
+        if (direct) {
+          this.recordSuccess(a, key, true);
+          if (direct === true || this.deps.localOnly || this.inFlight.has(key)) return 'reported';
+          local = true;
+        }
       }
+      if (this.inFlight.has(key)) return this.deferOrSkip(a, ctx, key);
+      this.inFlight.add(key);
+      ownsRun = true;
       const input = await a.collectContext(ctx, this.deps);
-      if (input == null) return 'no-input';
+      if (input == null) return local ? 'reported' : 'no-input';
       // stop() aborts the lifecycle signal; bail before spending budget or
       // calling the LLM if a shutdown landed while collectContext was running.
       if (this.deps.signal?.aborted) return 'aborted';
       if (!this.deps.budget.canSpend()) {
         this.deps.logger.debug(`${a.id}: budget exhausted, skipping`);
         this.setStatus('Running: budget exhausted for today');
-        return 'budget-exhausted';
+        return local ? 'reported' : 'budget-exhausted';
       }
       // Record the call here, not after the LLM await: the canSpend() check
       // above and the in-memory counter increment inside recordCall() run with
@@ -176,8 +199,8 @@ export class TriggerRouter {
       // pass the check before any of them increments the counter and overshoot
       // the daily cap. A call that fails after this point still counts, the
       // intended conservative behavior for a spend cap.
-      await this.deps.budget.recordCall();
       const { system, user } = a.buildPrompt(input);
+      await this.deps.budget.recordCall();
       const result = await this.deps.llm.complete({
         system,
         user,
@@ -189,7 +212,6 @@ export class TriggerRouter {
       // this plugin had raised, so a report now would stand with nobody to
       // clear it.
       if (this.deps.signal?.aborted) return 'aborted';
-      this.setStatus(this.deps.okStatus ?? 'Running');
       // Copied field by field to exactly the PublishRunMeta contract: the
       // client's usage also carries prompt and completion counts, which no
       // publisher or analyzer reads.
@@ -201,7 +223,7 @@ export class TriggerRouter {
       } else {
         await this.deps.publisher.publishReport(a.id, ctx, text, undefined, run);
       }
-      this.recordSuccess(a, key);
+      if (!local) this.recordSuccess(a, key);
       return 'reported';
     } catch (err) {
       // A shutdown that aborts mid-LLM-call or mid-backoff surfaces here as the
@@ -214,6 +236,7 @@ export class TriggerRouter {
         return 'aborted';
       }
       this.deps.logger.error(`${a.id}: ${stringify(err)}`);
+      if (local) return 'reported';
       this.recordFailure(a, key, err);
       await this.deps.publisher
         .publishFailure(a.id, ctx, err, { audible: a.failureAudible })
@@ -222,22 +245,24 @@ export class TriggerRouter {
         );
       return 'failed';
     } finally {
-      this.inFlight.delete(key);
-      this.drainPending(key);
+      if (ownsRun) {
+        this.inFlight.delete(key);
+        this.drainPending(key);
+      }
     }
   }
 
   // Whether the LLM client may make one more attempt. A retry after a 429 or a
   // gateway fault is free: OpenRouter does not bill an attempt that produced no
   // generation, so it neither counts against the cap nor needs to re-check it.
-  // A client-side timeout is different: it abandons a request the provider may
+  // A timeout or an unreadable 200 abandons a request the provider may
   // already be generating and billing for, so the retry that follows counts as
   // a call of its own and stops when the cap is spent. Without this one run
   // could bill four generations against one recorded call. canSpend() and the
   // in-memory increment inside recordCall() stay adjacent with no await between
   // them, for the same reason the pre-call check in runOne needs it.
-  private async approveRetry(previous: { timedOut: boolean }): Promise<boolean> {
-    if (!previous.timedOut) return true;
+  private async approveRetry(previous: { mayHaveBeenBilled: boolean }): Promise<boolean> {
+    if (!previous.mayHaveBeenBilled) return true;
     if (!this.deps.budget.canSpend()) return false;
     await this.deps.budget.recordCall();
     return true;

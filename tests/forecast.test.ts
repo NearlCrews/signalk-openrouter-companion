@@ -9,7 +9,7 @@ import {
   parseForecast,
   resolveForecastState,
 } from '../src/analyzers/forecast.js';
-import { HOUR_MS } from '../src/core/format.js';
+import { HOUR_MS, TRUNCATED_NOTE } from '../src/core/format.js';
 import { ReportPublisher } from '../src/core/publisher.js';
 import type { SeverityFloor } from '../src/severityFloors.js';
 import {
@@ -178,6 +178,17 @@ describe('ForecastAnalyzer', () => {
       expect(r).toBeNull();
     });
 
+    it('skips baseline-only, nonnumeric and stale-only runs even with history', async () => {
+      const buf = makeBuffer();
+      const stub = makeQuestDBStub(() => baselineResult([{ path: PRESSURE_PATH, mean: 101_500 }]));
+      const a = new ForecastAnalyzer(makeCfg());
+      const deps = makeAnalyzerDeps(app, buf, { questdb: stub });
+      expect(await a.collectContext(cronCtx, deps)).toBeNull();
+      buf.record(PRESSURE_PATH, 101_300, FIRED_MS - 2 * HOUR_MS, 'sensor');
+      buf.record(PRESSURE_PATH, null, FIRED_MS, 'sensor');
+      expect(await a.collectContext(cronCtx, deps)).toBeNull();
+    });
+
     it('proceeds despite a thin buffer when a QuestDB baseline is available', async () => {
       const buf = makeBuffer();
       buf.record(PRESSURE_PATH, 101_300, FIRED_MS - 30 * 60_000, 'accuweather');
@@ -241,6 +252,7 @@ describe('ForecastAnalyzer', () => {
       // must not be surfaced as current.
       buf.record(PRESSURE_PATH, 101_300, FIRED_MS - 7.5 * HOUR_MS, 'accuweather');
       buf.record(PRESSURE_PATH, 100_700, FIRED_MS - 4.5 * HOUR_MS, 'accuweather');
+      buf.record(TEMPERATURE_PATH, 290, FIRED_MS, 'sensor');
       const a = new ForecastAnalyzer(makeCfg());
       const r = await a.collectContext(cronCtx, makeAnalyzerDeps(app, buf));
       expect(r).not.toBeNull();
@@ -428,6 +440,53 @@ describe('ForecastAnalyzer', () => {
       // The outlook still publishes and stays readable; only the alarm is held.
       expect(v.message).toBe('Gale developing overnight.');
     });
+
+    it('keeps old wind and dew point readings out of the audible decision', async () => {
+      const buf = makeBuffer();
+      buf.record('environment.wind.directionTrue', 0, FIRED_MS - 6 * HOUR_MS, 'sensor');
+      buf.record('environment.wind.directionTrue', Math.PI / 2, FIRED_MS - 2 * HOUR_MS, 'sensor');
+      buf.record(
+        'environment.outside.dewPointTemperature',
+        289.5,
+        FIRED_MS - 2 * HOUR_MS,
+        'sensor',
+      );
+      buf.record(TEMPERATURE_PATH, 290, FIRED_MS, 'sensor');
+      const a = new ForecastAnalyzer(makeCfg());
+      const deps = makeAnalyzerDeps(app, buf, { publisher: makePublisher() });
+      const input = await a.collectContext(cronCtx, deps);
+      if (!input) throw new Error('expected a forecast');
+      expect(a.buildPrompt(input).user).toMatch(/dew point.*now=n\/a.*last sample=120 min ago/);
+      await a.publishOutput(
+        'SEVERITY: severe\nWeather worsening.',
+        cronCtx,
+        deps,
+        makeRunMeta(),
+        input,
+      );
+      expect(firstNotificationValue(app.published[0]?.delta)).toMatchObject({
+        state: 'alert',
+        method: ['visual'],
+      });
+    });
+
+    it.each(['', `\n\n${TRUNCATED_NOTE}`])(
+      'rejects a severity control line without an actual report',
+      async (suffix) => {
+        const a = new ForecastAnalyzer(makeCfg());
+        const deps = makeAnalyzerDeps(app, makeBuffer(), { publisher: makePublisher() });
+        await expect(
+          a.publishOutput(
+            `SEVERITY: none${suffix}`,
+            cronCtx,
+            deps,
+            makeRunMeta(),
+            makeForecastInput(),
+          ),
+        ).rejects.toThrow('no outlook');
+        expect(app.published).toHaveLength(0);
+      },
+    );
 
     it('honors a severe grade corroborated by a wind shift alone', async () => {
       // Any one of the three indicators is enough: no usable barometric

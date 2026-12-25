@@ -6,13 +6,23 @@ All notable changes will be documented in this file. Format follows [Keep a Chan
 
 ## [Unreleased]
 
+<a id="v083"></a>
+
+## [0.8.3] - 2026-12-25
+
 ### Fixed
 
-- A battery alert always clears when the bank recovers. The recovery used to be
-  written by an OpenRouter call, so with the service unreachable, or the day's
-  calls spent, an audible alert kept sounding after the battery had recovered.
-  The recovery now needs no call, and it is published even when only the
-  crossing is selected in the settings.
+- Battery crossings and recoveries publish locally even if OpenRouter is offline
+  or the daily call budget is spent. A recovery clears the same bank alert even
+  while the original model call is pending. Late replies only enrich the log.
+- Weather outlooks require recent observations. Old wind and dew point readings
+  no longer corroborate a new alarm. An incomplete outlook cannot clear a warning.
+- Failed runs preserve active warnings. Recovery of one analyzer or battery bank
+  no longer hides an unresolved failure on another.
+- Retries of unreadable successful responses now count against the daily cap.
+  The client respects provider retry instructions and rejects filtered replies.
+- The model picker filters incompatible endpoints. Invalid saved options and
+  battery cell identifiers are handled safely. Small fuel flows retain precision.
 - The failure notice of the `alerts` analyzer clears once a later run succeeds.
   It used to stand until the server restarted.
 - A weather outlook whose reply carries no severity grade no longer clears a
@@ -26,23 +36,29 @@ All notable changes will be documented in this file. Format follows [Keep a Chan
 
 ### Added
 
+- Local mode runs battery alerts and request previews without an API key.
+  Configured history reads continue. Choose Disabled for history to stop them.
+- Preview saved request shows the request body for a manual snapshot, or a
+  synthetic battery event, and identifies inherited provider routing settings.
+- The source checkout includes an optional synthetic model benchmark for
+  engine, battery and weather reports.
 - The plugin status shows a failed analyzer run until the next successful one.
 - The API description lists each route's request body and failure responses.
 
 ### Changed
 
-- The default model is `anthropic/claude-haiku-5.5`, which costs a tenth as much
-  per token as `anthropic/claude-haiku-4.5`. It thinks before it writes, so a
-  report takes a few seconds longer. A model you have already saved stays as it
-  is.
+- New installations default to `anthropic/claude-haiku-5.5`. Saved model
+  choices and custom prompts stay in place.
+- All seven analyzers bound combined prompt text to 32 KiB, flag omitted
+  telemetry and treat producer text as data. Raised engine notifications
+  take priority. System prompts over 28 KiB fail before spending a call.
 - A reply may use up to 8,000 tokens, up from 2,000. Thinking counts toward the
   limit, and the old one could cut a report short.
 - Releases publish through npm trusted publishing, so the repository no longer
   stores an npm token. Every scheduled check starts from one workflow, so a
   quiet spell no longer switches off the checks on pushes and pull requests.
-- The development toolchain moves to its current releases, including TypeScript
-  7.1, Biome 2.6, Vitest 5.1, Vite 8.4, and Playwright 1.66. webpack stays on
-  5.113 until a `signalk-nearlcrews-ui` release reads bundles built with 5.114.
+- Updated `signalk-nearlcrews-ui` to 0.15.0, croner to 11.2.1, webpack to
+  5.114.4 and the build and test dependencies.
 
 <a id="v082"></a>
 

@@ -1,6 +1,6 @@
 import type { Analyzer } from '../analyzers/Analyzer.js';
 import { ANALYZER_IDS, ANALYZER_TITLES, type AnalyzerId, isAnalyzerId } from '../analyzers/ids.js';
-import { ANALYZER_DEFAULT_SYSTEM_PROMPTS } from '../analyzers/registry.js';
+import { ANALYZER_DEFAULT_SYSTEM_PROMPTS, ANALYZER_FACTORIES } from '../analyzers/registry.js';
 import { type BaseUrlProblem, baseUrlProblem } from '../historyConfig.js';
 import type { PluginOptions } from '../types.js';
 import type { BudgetTracker } from './budget.js';
@@ -24,6 +24,7 @@ export interface RouteRequest {
 }
 
 export interface RouteResponse {
+  setHeader?(name: string, value: string): unknown;
   status(code: number): RouteResponse;
   json(body: unknown): RouteResponse;
   send(body: string): RouteResponse;
@@ -61,11 +62,10 @@ export interface PluginRuntime {
 const REPORTS_DEFAULT_LIMIT = 10;
 const REPORTS_MAX_LIMIT = 100;
 
-// A runtime exists only once an API key is configured (start() returns before
-// building one otherwise), so the snapshot carries no key flag: the panel reads
-// a 503 from this route as "no key yet".
+// A runtime can also be started in local mode without a key.
 interface StatusResponse {
   openrouter: {
+    localOnly?: boolean;
     model: string;
     callsToday: number;
     maxCallsPerDay: number;
@@ -95,6 +95,7 @@ function buildStatus(rt: PluginRuntime): StatusResponse {
     startedAt: rt.startedAt,
     openrouter: {
       model: rt.cfg.openrouter.model,
+      localOnly: Boolean(rt.cfg.openrouter.localOnly),
       callsToday,
       maxCallsPerDay: rt.cfg.openrouter.maxCallsPerDay,
       tokensToday,
@@ -228,8 +229,19 @@ async function fetchOpenRouterModels(): Promise<OpenRouterModelsResponse> {
   const data: OpenRouterModelsResponse['data'] = [];
   for (const row of upstream.data as unknown[]) {
     if (typeof row !== 'object' || row === null) continue;
-    const { id, name } = row as { id?: unknown; name?: unknown };
-    if (typeof id !== 'string') continue;
+    const { id, name, endpoints, architecture } = row as {
+      id?: unknown;
+      name?: unknown;
+      endpoints?: unknown;
+      architecture?: { input_modalities?: unknown; output_modalities?: unknown };
+    };
+    if (typeof id !== 'string' || !id.trim() || id.endsWith(':batch')) continue;
+    // Older catalogs omit capabilities. Only exclude explicit incompatibilities.
+    if (Array.isArray(endpoints) && !endpoints.includes('/api/v1/chat/completions')) continue;
+    const input = architecture?.input_modalities;
+    const output = architecture?.output_modalities;
+    if (Array.isArray(input) && !input.includes('text')) continue;
+    if (Array.isArray(output) && !output.includes('text')) continue;
     data.push(typeof name === 'string' ? { id, name } : { id });
   }
   const body: OpenRouterModelsResponse = { data };
@@ -376,10 +388,11 @@ const API_ROUTES: ReadonlyArray<ApiRoute> = [
     // exactly the models an operator is most likely to be testing.
     summary:
       'Send a minimal completion request to verify the saved key. An error status from OpenRouter is passed through.',
-    failures: [429, 500, 503],
+    failures: [409, 429, 500, 503],
     handler: (getRuntime) => async (_req, res) => {
       const rt = requireRuntime(getRuntime, res);
       if (!rt) return;
+      if (rt.cfg.openrouter.localOnly) return sendErr(res, 409, 'Local mode is enabled');
       if (openRouterTestFlight.cooling(OPENROUTER_TEST_COOLDOWN_MS)) {
         sendErr(res, 429, 'a test just ran; wait a few seconds');
         return;
@@ -424,6 +437,7 @@ const API_ROUTES: ReadonlyArray<ApiRoute> = [
         sendErr(res, 503, 'plugin not started');
         return;
       }
+      if (rt.cfg.openrouter.localOnly) return sendErr(res, 409, 'Local mode is enabled');
       if (!rt.analyzers.some((a) => a.id === id)) {
         sendErr(res, 409, 'analyzer not enabled');
         return;
@@ -437,6 +451,41 @@ const API_ROUTES: ReadonlyArray<ApiRoute> = [
         sendOk(res, { analyzer: id, outcome });
       } catch (err) {
         sendErr(res, 500, stringify(err));
+      }
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/analyzers/:id/preview',
+    summary: 'Preview the saved request using current inputs without calling OpenRouter.',
+    failures: [404, 500, 503],
+    handler: (getRuntime) => async (req, res) => {
+      res.setHeader?.('Cache-Control', 'no-store');
+      const id = requireAnalyzerId(req, res);
+      if (!id) return;
+      const rt = requireRuntime(getRuntime, res);
+      if (!rt) return;
+      if (!rt.router) return sendErr(res, 503, 'plugin not started');
+      try {
+        const section = rt.cfg.analyzers[id];
+        const factory = ANALYZER_FACTORIES[id] as (c: typeof section) => Analyzer;
+        const analyzer = factory(section);
+        // A crossing cannot be fired manually. Use only synthetic values here.
+        const example = id === 'alerts';
+        const body = example
+          ? rt.llm.requestBody(
+              analyzer.buildPrompt({
+                bankId: 'Example',
+                subkind: 'low-soc-enter',
+                eventData: { soc: 0.25 },
+                snapshot: { voltage: 12, current: -3, stateOfCharge: 0.25, cycles: null },
+              }),
+            )
+          : await rt.router.preview(analyzer, manualPutCtx());
+        if (rt.signal.aborted) return sendErr(res, 503, 'plugin restarted');
+        sendOk(res, { body, example });
+      } catch {
+        sendErr(res, 500, 'Preview unavailable. Check the saved prompt length and history source.');
       }
     },
   },
@@ -471,6 +520,7 @@ const API_ROUTES: ReadonlyArray<ApiRoute> = [
     summary: 'List the available OpenRouter models.',
     failures: [502],
     handler: (getRuntime) => async (_req, res) => {
+      if (getRuntime()?.cfg.openrouter.localOnly) return sendOk(res, { data: [] });
       // No runtime gate: the model list is fetched from OpenRouter independently
       // of plugin state, so the picker populates before the plugin starts, the
       // same way the prompt route serves its compile-time default. The runtime

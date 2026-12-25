@@ -3,6 +3,7 @@ import { memo, useId } from 'react';
 import {
   Banner,
   Button,
+  Checkbox,
   LabeledField,
   NumberField,
   Select,
@@ -44,7 +45,7 @@ export const OpenRouterSection = memo(function OpenRouterSection({
   const openRouter: OpenRouterConfig = openrouter ?? {};
   const set = (patch: Partial<OpenRouterConfig>): void =>
     setOpenRouter({ ...openRouter, ...patch });
-  const noApiKey = !openRouter.apiKey?.trim();
+  const noApiKey = !openRouter.localOnly && !openRouter.apiKey?.trim();
   // Two panels mounted in one document must not share a datalist id.
   const modelListId = useId();
   const modelHint =
@@ -56,12 +57,21 @@ export const OpenRouterSection = memo(function OpenRouterSection({
 
   return (
     <Stack gap={3}>
+      <Checkbox
+        label="Local mode (battery alerts and previews only)"
+        checked={Boolean(openRouter.localOnly)}
+        onChange={(event) => set({ localOnly: event.target.checked })}
+      />
+      <small>
+        Save to pause OpenRouter calls. Configured history reads continue. Turn off local mode and
+        save to resume reports.
+      </small>
       <LabeledField
         label="API key"
         description="Required to call the LLM. The value remains in Signal K plugin configuration."
         error={submitted && noApiKey ? 'Enter an OpenRouter API key.' : undefined}
         layout="inline"
-        required
+        required={!openRouter.localOnly}
       >
         {(controlContract) => (
           <SecretInput
@@ -79,7 +89,9 @@ export const OpenRouterSection = memo(function OpenRouterSection({
           spellCheck={false}
           value={openRouter.model ?? ''}
           placeholder="provider/model-name"
-          onFocus={() => void loadModels()}
+          onFocus={() => {
+            if (!openRouter.localOnly) void loadModels();
+          }}
           onChange={(event) => set({ model: event.target.value })}
         />
       </LabeledField>
@@ -94,7 +106,7 @@ export const OpenRouterSection = memo(function OpenRouterSection({
       {/* The banner below appears with its text, so useOpenRouterModels
        * announces the same words through the shell's own region: a region
        * created together with its message is not announced reliably. */}
-      {modelsState === 'error' ? (
+      {!openRouter.localOnly && modelsState === 'error' ? (
         <Banner
           tone="danger"
           actions={

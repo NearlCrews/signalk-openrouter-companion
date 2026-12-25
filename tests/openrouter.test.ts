@@ -36,6 +36,34 @@ describe('OpenRouterClient', () => {
     vi.unstubAllGlobals();
   });
 
+  it('sends the exact preview body and reports missing price data distinctly', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(200, { choices: [{ message: { content: 'test' }, finish_reason: 'stop' }] }),
+    );
+    const c = makeClient({
+      model: 'anthropic/test',
+      reasoningEffort: 'low',
+      provider: { dataCollection: 'deny' },
+    });
+    const prompt = { system: 'sys', user: 'usr' };
+    const preview = c.requestBody(prompt);
+    expect(preview).toEqual({
+      model: 'anthropic/test',
+      max_tokens: 8000,
+      reasoning: { effort: 'low' },
+      provider: { data_collection: 'deny' },
+      messages: [
+        {
+          role: 'system',
+          content: [{ type: 'text', text: 'sys', cache_control: { type: 'ephemeral' } }],
+        },
+        { role: 'user', content: 'usr' },
+      ],
+    });
+    expect((await c.complete(prompt)).costUnavailable).toBe(true);
+    expect(requestBody()).toEqual(preview);
+  });
+
   it('returns text and usage on a 200', async () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse(200, {
@@ -94,6 +122,88 @@ describe('OpenRouterClient', () => {
     // request that turns it off, and the operator can pick any model.
     expect(body).not.toHaveProperty('reasoning');
   });
+
+  it('uses a single model when every fallback duplicates the primary', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(200, { choices: [{ message: { content: 'ok' } }] }),
+    );
+    await makeClient({ fallbackModels: [' m ', ''] }).complete({ system: 's', user: 'u' });
+    expect(requestBody()).toEqual({
+      model: 'm',
+      max_tokens: 8000,
+      messages: [
+        { role: 'system', content: 's' },
+        { role: 'user', content: 'u' },
+      ],
+    });
+  });
+
+  it.each([
+    [429, { 'X-Should-Retry': 'false', 'Retry-After': '1' }],
+    [402, {}],
+    [402, { 'Retry-After': 'invalid' }],
+  ] as const)('stops immediately for non-retryable %i responses', async (status, headers) => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(status, {}, headers));
+    await expect(makeClient().complete({ system: 's', user: 'u' })).rejects.toMatchObject({
+      status,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([402, 408, 429])('observes the retry timing for HTTP %i', async (status) => {
+    vi.useFakeTimers();
+    try {
+      const headers: Record<string, string> = {};
+      if (status === 402) headers['Retry-After'] = '2';
+      if (status === 429) headers['X-RateLimit-Reset'] = String(Date.now() + 2000);
+      fetchMock
+        .mockResolvedValueOnce(jsonResponse(status, {}, headers))
+        .mockResolvedValueOnce(jsonResponse(200, { choices: [{ message: { content: 'ok' } }] }));
+      const pending = makeClient({ random: () => 0 }).complete({ system: 's', user: 'u' });
+      await vi.advanceTimersByTimeAsync(status === 408 ? 249 : 1999);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect((await pending).text).toBe('ok');
+      expect(requestBody(1)).toEqual(requestBody());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('checks the budget before retrying an unreadable success body', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{'));
+    const beforeRetry = vi.fn(async () => false);
+    await expect(
+      makeClient().complete({ system: 's', user: 'u', beforeRetry }),
+    ).rejects.toMatchObject({ status: 0 });
+    expect(beforeRetry).toHaveBeenCalledWith({ mayHaveBeenBilled: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['content_filter', 'tool_calls', null])(
+    'rejects partial text with finish_reason %s',
+    async (finish_reason) => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse(200, { choices: [{ finish_reason, message: { content: 'SEVERITY: none' } }] }),
+      );
+      await expect(makeClient().complete({ system: 's', user: 'u' })).rejects.toMatchObject({
+        status: 200,
+        message: expect.stringContaining('finish_reason'),
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([null, { choices: [{ message: { content: [{}] } }] }])(
+    'classifies malformed JSON shapes as protocol errors',
+    async (body) => {
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, body));
+      await expect(makeClient().complete({ system: 's', user: 'u' })).rejects.toBeInstanceOf(
+        OpenRouterError,
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('retries on 429 honoring Retry-After', async () => {
     vi.useFakeTimers();
@@ -669,7 +779,7 @@ describe('OpenRouterClient', () => {
       .mockResolvedValueOnce(
         jsonResponse(200, { choices: [{ message: { content: 'recovered' } }], usage: {} }),
       );
-    const seen: Array<{ timedOut: boolean }> = [];
+    const seen: Array<{ mayHaveBeenBilled: boolean }> = [];
     const c = makeClient({ requestTimeoutMs: 10, random: () => 0 });
     const r = await c.complete({
       system: 's',
@@ -680,7 +790,7 @@ describe('OpenRouterClient', () => {
       },
     });
     expect(r.text).toBe('recovered');
-    expect(seen).toEqual([{ timedOut: true }]);
+    expect(seen).toEqual([{ mayHaveBeenBilled: true }]);
   });
 
   it('does not mark a retryable HTTP status as timed out', async () => {
@@ -689,7 +799,7 @@ describe('OpenRouterClient', () => {
       .mockResolvedValueOnce(
         jsonResponse(200, { choices: [{ message: { content: 'ok' } }], usage: {} }),
       );
-    const seen: Array<{ timedOut: boolean }> = [];
+    const seen: Array<{ mayHaveBeenBilled: boolean }> = [];
     const c = makeClient({ random: () => 0 });
     await c.complete({
       system: 's',
@@ -699,7 +809,7 @@ describe('OpenRouterClient', () => {
         return true;
       },
     });
-    expect(seen).toEqual([{ timedOut: false }]);
+    expect(seen).toEqual([{ mayHaveBeenBilled: false }]);
   });
 
   it('stops the retry ladder and throws when beforeRetry refuses', async () => {

@@ -1,9 +1,11 @@
 import {
+  boundedPrompt,
   generatedLine,
   REPORT_BODY_INSTRUCTION,
   REPORT_HEADLINE_INSTRUCTION,
   resolveSystemPrompt,
   sanitizeProducerString,
+  TELEMETRY_INSTRUCTION,
 } from '../core/cfg.js';
 import { discoverBankIds } from '../core/discovery.js';
 import { DAY_MS, fmtNumber } from '../core/format.js';
@@ -29,17 +31,17 @@ export interface AgingCfg extends AnalyzerBaseCfg {
 // Static: window lengths come through the user prompt's data block, not the
 // system prompt, so customSystemPrompt overrides do not lose any numbers.
 export const AGING_DEFAULT_SYSTEM_PROMPT = [
-  'You are a marine LiFePO4 battery specialist reviewing capacity degradation trends from a Signal K vessel.',
+  'You are a marine battery specialist reviewing capacity trends. Chemistry is unknown. Do not assume LiFePO4.',
+  TELEMETRY_INSTRUCTION,
   'All numeric values are in Signal K SI base units: capacity in J, cycles unitless. Deltas are expressed as percentages and as percent capacity loss per 100 cycles.',
   'Focus only on the aging trend. Do not restate the snapshot for today; the daily health analyzer covers that.',
   "For each bank, comment on each configured window's capacity trajectory and the loss per 100 cycles when cycles increased over the window.",
-  'Each window delta is computed from the first and last sample in that window, not a fitted regression line, so a single BMS capacity recalibration (common after a full charge) can show up as a spurious jump in one window. Weigh a trend that appears in both windows more heavily than one that shows in only one.',
-  'Rank banks by capacity loss per 100 cycles, worst first. Flag any bank degrading 3 to 4 times the median rate as an outlier worth investigating.',
-  "When the longest window has at least two samples on both capacity and cycles and a positive cycles delta, project months to replacement assuming linear degradation reaches 80 percent of original nominal capacity at end of life. Skip the projection where data is insufficient. Note that this is a linear-fit approximation; LiFePO4 capacity typically holds steady for most of the pack's life and then drops past a knee, so the projection will run optimistic late in life.",
-  'Stay with the numbers in the data. If a bank is degrading within normal LiFePO4 expectations, say so plainly.',
+  'Each window delta is computed from the first and last sample in that window, not a fitted regression line, so a single BMS capacity recalibration (common after a full charge) can show up as a spurious jump in one window. Compare the direction and magnitude across available windows.',
+  'Rank banks by loss per 100 cycles, worst first, only where that metric is available for the same window. Flag an outlier only against a meaningful peer group. A flat or reset cycle counter gives no usable rate.',
+  'Do not infer chemistry, original nominal capacity, remaining lifetime or a replacement date from these endpoints. Overlapping windows share recent samples and are not independent evidence.',
   REPORT_HEADLINE_INSTRUCTION,
   REPORT_BODY_INSTRUCTION,
-  'Mention each bank by name in one tight clause covering its loss-per-100-cycles and any projected months-to-replace.',
+  'Mention each bank by name in one tight clause covering its observed loss per 100 cycles and the evidence limits.',
 ].join(' ');
 
 interface WindowStats {
@@ -156,7 +158,7 @@ export class AgingAnalyzer implements Analyzer<AgingInput> {
       }
       lines.push('');
     }
-    return { system: this.systemPrompt, user: lines.join('\n') };
+    return boundedPrompt(this.systemPrompt, lines);
   }
 }
 

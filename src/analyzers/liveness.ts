@@ -1,11 +1,14 @@
 import {
+  boundedPrompt,
   capPromptRows,
   generatedLine,
   omittedPathsLine,
+  promptLabels,
   REPORT_BODY_INSTRUCTION,
   REPORT_HEADLINE_INSTRUCTION,
   resolveSystemPrompt,
   sanitizeProducerString,
+  TELEMETRY_INSTRUCTION,
 } from '../core/cfg.js';
 import { SECOND_MS } from '../core/format.js';
 import { buildTriggers } from '../core/triggers.js';
@@ -26,6 +29,7 @@ export interface LivenessCfg extends AnalyzerBaseCfg {
 
 export const LIVENESS_DEFAULT_SYSTEM_PROMPT = [
   'You are a marine systems engineer reviewing the health of a Signal K data pipeline.',
+  TELEMETRY_INSTRUCTION,
   'You are given a list of Signal K paths, each with the age of its most recent sample, a sample count, and the data sources serving it.',
   'A path marked STALE has produced no sample within the configured staleness window.',
   'A path marked MULTI-SOURCE is served by more than one source. Multiple sources on a path is often intentional sensor redundancy (for example two GPS units or two depth sounders) and is healthy; treat it as a concern only when it looks like one physical device publishing under duplicate source labels.',
@@ -100,7 +104,8 @@ export class LivenessAnalyzer implements Analyzer<LivenessInput> {
     const { rows, omitted } = capPromptRows(input.paths, {
       priority: (p) => p.stale || p.multiSource,
     });
-    for (const p of rows) {
+    const priority = (p: (typeof rows)[number]) => Number(p.stale || p.multiSource);
+    for (const p of [...rows].sort((a, b) => priority(b) - priority(a))) {
       // Show sub-second precision below 60s so a freshly-arrived sample reads
       // as "0.2s ago" rather than the misleading "0s ago"; integer seconds
       // above that since the LLM does not need 100ms precision for a 5-minute
@@ -115,12 +120,12 @@ export class LivenessAnalyzer implements Analyzer<LivenessInput> {
       if (p.stale) flags.push('STALE');
       if (p.multiSource) flags.push('MULTI-SOURCE');
       lines.push(
-        `- ${p.path}: last sample ${age}; ${p.sampleCount} samples; sources=[${p.sources.map((source) => sanitizeProducerString(source)).join(', ')}]${
+        `- ${sanitizeProducerString(p.path)}: last sample ${age}; ${p.sampleCount} samples; sources=[${promptLabels(p.sources).join(', ')}]${
           flags.length > 0 ? ` ${flags.join(' ')}` : ''
         }`,
       );
     }
     if (omitted > 0) lines.push(omittedPathsLine(omitted));
-    return { system: this.systemPrompt, user: lines.join('\n') };
+    return boundedPrompt(this.systemPrompt, lines);
   }
 }

@@ -140,6 +140,7 @@ interface HistoryCfg {
 export interface PluginOptions {
   openrouter: {
     apiKey: string;
+    localOnly?: boolean;
     model: string;
     baseUrl: string;
     maxCallsPerDay: number;
@@ -441,6 +442,10 @@ function validateOptions(cfg: PluginOptions): PluginOptions {
   const influxdb = history.influxdb;
   cfg.openrouter = {
     ...or,
+    apiKey: stringOr(or.apiKey, '').trim(),
+    fallbackModels: Array.isArray(or.fallbackModels)
+      ? or.fallbackModels.filter((slug) => typeof slug === 'string')
+      : undefined,
     // A blank model reaches OpenRouter as a 400 on every run: each one records
     // a budget call, publishes a failure notification, and leaves the status
     // banner reading "Running". Fall back to the shipped slug so a cleared
@@ -453,10 +458,15 @@ function validateOptions(cfg: PluginOptions): PluginOptions {
       min: 1,
       max: MAX_CALLS_PER_DAY_CEILING,
     }),
-    requestTimeoutMs: clampMin(or.requestTimeoutMs, 1000, d.openrouter.requestTimeoutMs),
+    // Node timers overflow to 1 ms above a signed 32-bit delay.
+    requestTimeoutMs: Math.trunc(
+      clampRange(or.requestTimeoutMs, 1000, 2_147_483_647, d.openrouter.requestTimeoutMs),
+    ),
   };
   for (const id of ANALYZER_IDS) {
-    const cron = cfg.analyzers[id].triggers.cron;
+    const section = cfg.analyzers[id];
+    if (typeof section.customSystemPrompt !== 'string') delete section.customSystemPrompt;
+    const cron = section.triggers.cron;
     if (cron.pattern && !isRunnableCron(cron.pattern)) {
       cron.pattern = da[id].triggers.cron.pattern;
     }

@@ -23,6 +23,7 @@ import { ReportsList } from './ReportsList.js';
 interface Props {
   analyzer: AnalyzerStatus;
   enabled: boolean;
+  localOnly: boolean;
   setEnabled: (id: string, enabled: boolean) => void;
   ui: AnalyzerUiState;
   onToggleExpand: (id: string, expanded: boolean) => void;
@@ -41,6 +42,7 @@ interface Props {
 export const AnalyzerRow = memo(function AnalyzerRow({
   analyzer,
   enabled,
+  localOnly,
   setEnabled,
   ui,
   onToggleExpand,
@@ -63,9 +65,11 @@ export const AnalyzerRow = memo(function AnalyzerRow({
   // The cost sits beside the button that spends it, not in a section the
   // operator may never open, and it doubles as the inert button's reason.
   const { hintId: fireHintId, hint: fireHint } = useControlHint(
-    enabled
-      ? 'Running an analyzer now makes one paid OpenRouter call that counts against the daily cap.'
-      : 'Enable this analyzer to fire it. A run makes one paid OpenRouter call that counts against the daily cap.',
+    localOnly
+      ? 'Local mode disables paid reports. Use Edit prompt to preview a request.'
+      : enabled
+        ? 'Running an analyzer now makes one paid OpenRouter call that counts against the daily cap.'
+        : 'Enable this analyzer to fire it. A run makes one paid OpenRouter call that counts against the daily cap.',
   );
 
   // Bound to the row's analyzer once rather than rebuilt each render: the
@@ -150,7 +154,7 @@ export const AnalyzerRow = memo(function AnalyzerRow({
               loadingLabel="Running"
               // aria-disabled rather than disabled: the control keeps focus, so
               // the description below reaches a keyboard user who lands on it.
-              ariaDisabled={!enabled}
+              ariaDisabled={!enabled || localOnly}
               aria-describedby={fireHintId}
               onClick={() => onFire(analyzer.id)}
             >

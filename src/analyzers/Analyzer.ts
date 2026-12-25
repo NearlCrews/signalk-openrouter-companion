@@ -31,6 +31,7 @@ export interface PromptPair {
 }
 
 export interface AnalyzerDeps {
+  localOnly?: boolean;
   buffer: import('../core/buffer.js').RollingBuffer;
   history: import('../core/history.js').HistoryProvider | null;
   publisher: import('../core/publisher.js').ReportPublisher;
@@ -68,27 +69,18 @@ export interface Analyzer<I extends AnalysisInput = AnalysisInput> {
   // alarm. The safety `alerts` analyzer sets this true, so a sustained failure
   // to produce a battery alert still beeps. See publisher.publishFailure.
   readonly failureAudible?: boolean;
-  // Optional. The subject one run acts on, when an analyzer's runs are
-  // independent per subject rather than per analyzer. The router serializes
-  // its in-flight guard on the analyzer id plus this key, so two battery banks
-  // crossing the same threshold never contend, while an alert and the recovery
-  // that clears it (same bank, same kind, same Signal K path) still run in
-  // order. Return null, or omit the method, when every run of the analyzer
-  // acts on the same subject and one run at a time is correct.
+  // Limit concurrent model calls to one per subject.
   runKey?(ctx: TriggerCtx): string | null;
-  // Optional. Publishes what this trigger calls for without the model and
-  // returns true, or returns false to run the analyzer as usual. It runs before
-  // the budget check, so it is where a message that must always go out belongs:
-  // `alerts` clears a battery alert here.
-  publishDirect?(ctx: TriggerCtx, deps: AnalyzerDeps): Promise<boolean>;
+  // Deliver local transitions before the model guard. True means complete,
+  // 'enrich' requests optional log context, false runs the ordinary pipeline.
+  publishDirect?(ctx: TriggerCtx, deps: AnalyzerDeps): Promise<boolean | 'enrich'>;
   collectContext(ctx: TriggerCtx, deps: AnalyzerDeps): Promise<I | null>;
   buildPrompt(input: I): PromptPair;
   // Optional. When omitted, the TriggerRouter publishes via
   // `deps.publisher.publishReport(this.id, ctx, text)` on the canonical
   // `notifications.openrouter-companion.<id>.report` path with
   // `state: 'nominal'`. Override only when an analyzer needs a different
-  // path or state, e.g. `alerts` uses `deps.publisher.publishOnPath` with
-  // a per-event canonical path and explicit alert state.
+  // path or state, or for log-only enrichment.
   // `run` and `input` are what the run produced and what `collectContext`
   // returned for it. Both are always supplied: the router is the only caller
   // and holds both by the time it publishes, so an analyzer that has to check

@@ -6,7 +6,7 @@
     "tests/**/*.{ts,tsx}",
     "tests/browser/**/*.{ts,tsx}",
     "fixtures/**/*.{ts,tsx}",
-    "scripts/**/*.mjs",
+    "scripts/**/*.{ts,mjs}",
     "*.{ts,js,cjs,mjs}"
   ],
   // The CI Signal K Admin job installs these into a separate host directory,

@@ -412,6 +412,8 @@ describe('AgingAnalyzer', () => {
     expect(out.system).toContain('LiFePO4');
     expect(out.system).toContain('loss per 100 cycles');
     expect(out.system).toContain('outlier');
+    expect(out.system).toContain('Do not infer chemistry, original nominal capacity');
+    expect(out.system).not.toContain('project months');
     expect(out.user).toContain('### Bank: house');
     expect(out.user).toContain('30d window');
     expect(out.user).toContain('90d window');

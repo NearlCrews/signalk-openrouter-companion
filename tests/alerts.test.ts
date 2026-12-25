@@ -102,7 +102,7 @@ describe('AlertAnalyzer', () => {
     expect((r.snapshot as Record<string, unknown>).stateOfCharge).toBe(0.25);
   });
 
-  it('publishOutput sends an alert-state notification on enter events', async () => {
+  it('publishDirect sends an alert-state notification on enter events', async () => {
     const a = new AlertAnalyzer(makeCfg());
     const buf = makeBuffer();
     const publisher = new ReportPublisher({
@@ -116,12 +116,7 @@ describe('AlertAnalyzer', () => {
       bankId: 'house',
       batteryEvent: { subkind: 'low-soc-enter', soc: 0.25 },
     };
-    await a.publishOutput?.(
-      'SoC is at 25%, check house bank.',
-      ctx,
-      makeAnalyzerDeps(app, buf, { publisher }),
-      makeRunMeta(),
-    );
+    await a.publishDirect(ctx, makeAnalyzerDeps(app, buf, { publisher }));
     expect(app.published).toHaveLength(1);
     const v = firstNotificationValue(app.published[0]?.delta);
     expect(v.path).toBe('notifications.electrical.batteries.house.lowSoc');
@@ -134,7 +129,7 @@ describe('AlertAnalyzer', () => {
     expect(JSON.parse(line).analyzer).toBe('alerts');
   });
 
-  it('publishOutput truncates long alert messages to fit PGN 126985 alertTextDescription', async () => {
+  it('publishDirect truncates long bank labels to fit PGN 126985 alertTextDescription', async () => {
     const a = new AlertAnalyzer(makeCfg());
     const buf = makeBuffer();
     const publisher = new ReportPublisher({
@@ -148,23 +143,14 @@ describe('AlertAnalyzer', () => {
       bankId: 'house',
       batteryEvent: { subkind: 'low-soc-enter', soc: 0.25 },
     };
-    const longText = `House bank SoC dropped to 25%. ${'Voltage trending down across all cells with no detectable charging source connected. '.repeat(10)}`;
-    expect(longText.length).toBeGreaterThan(220);
-    await a.publishOutput?.(
-      longText,
-      ctx,
-      makeAnalyzerDeps(app, buf, { publisher }),
-      makeRunMeta(),
-    );
+    ctx.bankId = 'house'.repeat(40);
+    await a.publishDirect(ctx, makeAnalyzerDeps(app, buf, { publisher }));
     const sent = firstNotificationValue(app.published[0]?.delta).message;
-    // Cap is 64 chars; the previous 200 assertion was a no-op (the wire spec
-    // ceiling, not the plugin's truncation budget).
     expect(sent.length).toBeLessThanOrEqual(64);
-    expect(sent.endsWith('…')).toBe(true);
-    expect(sent.startsWith('House bank SoC dropped to 25%.')).toBe(true);
+    expect(sent.endsWith('25%')).toBe(true);
   });
 
-  it('writes the recovery itself, and leaves every other event to the model', async () => {
+  it('publishes crossings and recoveries locally, enriching only crossings', async () => {
     const a = new AlertAnalyzer(makeCfg());
     const { deps, mocks } = makeRouterDeps();
     const fire = (batteryEvent: NonNullable<TriggerCtx['batteryEvent']>) =>
@@ -172,22 +158,23 @@ describe('AlertAnalyzer', () => {
         { kind: 'battery-event', firedAt: new Date(), bankId: 'house', batteryEvent },
         deps,
       );
-    expect(await fire({ subkind: 'low-soc-enter', soc: 0.2 })).toBe(false);
+    expect(await fire({ subkind: 'low-soc-enter', soc: 0.2 })).toBe('enrich');
     expect(await a.publishDirect({ kind: 'put', firedAt: new Date() }, deps)).toBe(false);
-    expect(mocks.publishOnPath).not.toHaveBeenCalled();
+    expect(mocks.publishOnPath).toHaveBeenCalledTimes(1);
     expect(await fire({ subkind: 'low-soc-exit', soc: 0.45 })).toBe(true);
     expect(await fire({ subkind: 'cell-imbalance-exit', imbalanceV: 0.01 })).toBe(true);
     // The monitor reports 0 when the cells stopped reporting, which is not a
     // measured balance.
     expect(await fire({ subkind: 'cell-imbalance-exit', imbalanceV: 0 })).toBe(true);
     expect(mocks.publishOnPath.mock.calls.map((c) => c[0])).toEqual([
+      'house low state of charge: 20%',
       'house state of charge recovered: 45%',
       'house cell imbalance cleared: 0.01 V',
       'house cell imbalance cleared',
     ]);
   });
 
-  it('publishOutput leaves short messages unchanged', async () => {
+  it('publishOutput appends only a dated historical note', async () => {
     const a = new AlertAnalyzer(makeCfg());
     const buf = makeBuffer();
     const publisher = new ReportPublisher({
@@ -203,10 +190,14 @@ describe('AlertAnalyzer', () => {
     };
     const short = 'House bank SoC dropped to 25%, check charging source.';
     await a.publishOutput?.(short, ctx, makeAnalyzerDeps(app, buf, { publisher }), makeRunMeta());
-    expect(firstNotificationValue(app.published[0]?.delta).message).toBe(short);
+    expect(app.published).toHaveLength(0);
+    const row = JSON.parse(await readFile(join(dir, 'reports.jsonl'), 'utf8'));
+    expect(row.report).toBe(
+      `Context for house low-soc-enter at ${ctx.firedAt.toISOString()}: ${short}`,
+    );
   });
 
-  it('publishOutput sends a normal-state notification on exit events', async () => {
+  it('publishDirect sends a normal-state notification on exit events', async () => {
     const a = new AlertAnalyzer(makeCfg());
     const buf = makeBuffer();
     const publisher = new ReportPublisher({
@@ -220,12 +211,7 @@ describe('AlertAnalyzer', () => {
       bankId: 'house',
       batteryEvent: { subkind: 'low-soc-exit', soc: 0.4 },
     };
-    await a.publishOutput?.(
-      'SoC recovered to 40%.',
-      ctx,
-      makeAnalyzerDeps(app, buf, { publisher }),
-      makeRunMeta(),
-    );
+    await a.publishDirect(ctx, makeAnalyzerDeps(app, buf, { publisher }));
     const v = firstNotificationValue(app.published[0]?.delta);
     // Exit re-uses the same canonical per-bank path as enter, with state=normal.
     expect(v.path).toBe('notifications.electrical.batteries.house.lowSoc');
@@ -263,7 +249,7 @@ describe('AlertAnalyzer', () => {
     expect(prompt.user).not.toContain('Triggering SoC:');
   });
 
-  it('publishOutput sends an alert-state notification on the cellImbalance path for enter events', async () => {
+  it('publishDirect sends an alert-state notification on the cellImbalance path for enter events', async () => {
     const a = new AlertAnalyzer(makeCfg());
     const buf = makeBuffer();
     const publisher = new ReportPublisher({
@@ -277,12 +263,7 @@ describe('AlertAnalyzer', () => {
       bankId: 'starter',
       batteryEvent: { subkind: 'cell-imbalance-enter', imbalanceV: 0.12 },
     };
-    await a.publishOutput?.(
-      'Starter cell imbalance 0.12 V.',
-      ctx,
-      makeAnalyzerDeps(app, buf, { publisher }),
-      makeRunMeta(),
-    );
+    await a.publishDirect(ctx, makeAnalyzerDeps(app, buf, { publisher }));
     expect(app.published).toHaveLength(1);
     const v = firstNotificationValue(app.published[0]?.delta);
     // Cell-imbalance events route to their own per-bank canonical path, distinct
@@ -293,7 +274,7 @@ describe('AlertAnalyzer', () => {
     expect(typeof v.alertId).toBe('number');
   });
 
-  it('publishOutput sends a normal-state cell-imbalance notification on exit events', async () => {
+  it('publishDirect sends a normal-state cell-imbalance notification on exit events', async () => {
     const a = new AlertAnalyzer(makeCfg());
     const buf = makeBuffer();
     const publisher = new ReportPublisher({
@@ -307,12 +288,7 @@ describe('AlertAnalyzer', () => {
       bankId: 'starter',
       batteryEvent: { subkind: 'cell-imbalance-exit', imbalanceV: 0.01 },
     };
-    await a.publishOutput?.(
-      'Starter cells balanced.',
-      ctx,
-      makeAnalyzerDeps(app, buf, { publisher }),
-      makeRunMeta(),
-    );
+    await a.publishDirect(ctx, makeAnalyzerDeps(app, buf, { publisher }));
     const v = firstNotificationValue(app.published[0]?.delta);
     // Exit re-uses the same cellImbalance path as enter, with state=normal.
     expect(v.path).toBe('notifications.electrical.batteries.starter.cellImbalance');
@@ -320,7 +296,7 @@ describe('AlertAnalyzer', () => {
     expect(v.method).toEqual(['visual']);
   });
 
-  it('publishOutput forwards run-meta to publishOnPath', async () => {
+  it('publishOutput forwards run-meta to the log', async () => {
     const a = new AlertAnalyzer(makeCfg());
     const { deps, mocks } = makeRouterDeps();
     const ctx: TriggerCtx = {
@@ -334,10 +310,9 @@ describe('AlertAnalyzer', () => {
       usage: { totalTokens: 50, cachedTokens: 0, cost: 0.0005 },
     };
     await a.publishOutput('House SoC 25%.', ctx, deps, run);
-    expect(mocks.publishOnPath).toHaveBeenCalledWith(
+    expect(mocks.logOnly).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({ run }),
-      expect.any(Object),
     );
   });
 

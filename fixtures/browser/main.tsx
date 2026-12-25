@@ -191,6 +191,12 @@ window.fetch = async (input, init): Promise<Response> => {
     if (promptErrorMode) return jsonResponse({ error: 'prompt unavailable' }, 502);
     return jsonResponse({ default: 'Summarize the vessel data.', current: null });
   }
+  if (path.endsWith('/preview') && init?.method === 'POST') {
+    return jsonResponse({
+      example: false,
+      body: { model: 'fixture-model', provider: { zdr: true }, messages: [] },
+    });
+  }
   if (path.endsWith('/fire') && init?.method === 'POST') {
     return jsonResponse({ outcome: 'reported' });
   }

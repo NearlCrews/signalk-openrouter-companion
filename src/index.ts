@@ -165,7 +165,8 @@ export default function createPlugin(app: PluginApp): {
           signalReady = resolve;
         });
         const cfg = mergeWithDefaults(rawSettings);
-        if (!cfg.openrouter.apiKey) {
+        const localOnly = Boolean(cfg.openrouter.localOnly);
+        if (!cfg.openrouter.apiKey && !localOnly) {
           app.setPluginStatus('No OpenRouter API key configured. Set one in plugin settings.');
           signalReady();
           return;
@@ -277,6 +278,10 @@ export default function createPlugin(app: PluginApp): {
           analyzers.push(factory(section));
         }
 
+        const active = localOnly ? analyzers.filter((a) => a.publishDirect) : analyzers;
+        const status = localOnly
+          ? 'Local mode: OpenRouter calls disabled'
+          : runningStatus(analyzers.length);
         const budgetPromise = BudgetTracker.load({
           maxPerDay: cfg.openrouter.maxCallsPerDay,
           statePath: budgetPath,
@@ -320,7 +325,8 @@ export default function createPlugin(app: PluginApp): {
             // resurrects a stopped plugin's runtime (routes would serve stale
             // data) or clobbers a fresh restart's runtime.
             if (lifecycle.signal.aborted) return;
-            router = new TriggerRouter(analyzers, {
+            router = new TriggerRouter(active, {
+              localOnly,
               buffer,
               history: null,
               publisher,
@@ -330,7 +336,7 @@ export default function createPlugin(app: PluginApp): {
               app,
               setStatus: (m) => app.setPluginStatus(m),
               setError: (m) => app.setPluginError(m),
-              okStatus: runningStatus(analyzers.length),
+              okStatus: status,
               signal: lifecycle.signal,
             });
             runtime = {
@@ -351,9 +357,10 @@ export default function createPlugin(app: PluginApp): {
             };
             activeRouter = router;
             const cronRouter = router;
-            registerCronJobs(analyzers, cfg, sched, logger, (ids, ctx) => {
-              for (const id of ids) void cronRouter.runById(id, ctx);
-            });
+            if (!localOnly)
+              registerCronJobs(analyzers, cfg, sched, logger, (ids, ctx) => {
+                for (const id of ids) void cronRouter.runById(id, ctx);
+              });
             logger.debug('router ready');
             // Anything the engine detector or the battery monitor raised while
             // the router was still being built goes out now, in arrival order.
@@ -445,7 +452,7 @@ export default function createPlugin(app: PluginApp): {
         for (const k of BATTERY_EVENT_KINDS) unsubs.push(monitor.on(k, dispatchBatteryEvent));
 
         for (const id of ANALYZER_IDS) {
-          registerAnalyzerPut(app, id, cfg.analyzers[id], () => activeRouter);
+          if (!localOnly) registerAnalyzerPut(app, id, cfg.analyzers[id], () => activeRouter);
         }
 
         // Nothing below has a reader without an enabled analyzer: the
@@ -558,7 +565,7 @@ export default function createPlugin(app: PluginApp): {
         // The engine and battery timers exist to raise events. With no enabled
         // analyzer listening for either kind, they would tick for nobody, so
         // they are registered only when something consumes them.
-        const wantsEngineEvents = analyzers.some((a) =>
+        const wantsEngineEvents = active.some((a) =>
           a.triggers.some(
             (t) =>
               t.kind === 'engine-start' || t.kind === 'engine-stop' || t.kind === 'possible-stop',
@@ -586,7 +593,7 @@ export default function createPlugin(app: PluginApp): {
         intervalHandles.push(
           setInterval(() => {
             if (scan(app.streambundle.getAvailablePaths())) {
-              app.setPluginStatus(runningStatus(analyzers.length));
+              router?.noteDiscovery();
             }
             // History recovery: a source that is down at start (or starts after
             // this plugin) must not leave trend analyzers disabled forever.
@@ -615,12 +622,12 @@ export default function createPlugin(app: PluginApp): {
           }, RESCAN_INTERVAL_MS),
         );
 
-        if (engineIds.size === 0 && bankIds.size === 0) {
+        if (!localOnly && engineIds.size === 0 && bankIds.size === 0) {
           app.setPluginStatus(
             `Running: no engine or battery data yet, re-scanning every ${RESCAN_INTERVAL_MS / SECOND_MS}s`,
           );
         } else {
-          app.setPluginStatus(runningStatus(analyzers.length));
+          app.setPluginStatus(status);
         }
       } catch (err) {
         // start() threw partway through wiring subscriptions and intervals.

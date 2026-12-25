@@ -8,71 +8,31 @@
 [![node](https://img.shields.io/badge/node-%3E%3D22.18-brightgreen.svg)](https://nodejs.org)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://www.buymeacoffee.com/nearlcrews)
 
-A [Signal K](https://signalk.org) plugin that runs LLM analyzers over your
-vessel's propulsion, electrical, and weather telemetry and writes the
-results back as plain-prose Signal K notifications. Requires an
-[OpenRouter](https://openrouter.ai) API key.
+A [Signal K](https://signalk.org) plugin that runs OpenRouter-hosted LLM analyzers over your vessel's propulsion, electrical, and weather telemetry and publishes plain-prose reports as Signal K notifications. Cloud reports require an [OpenRouter](https://openrouter.ai) API key.
 
-> The battery threshold alerts are written by a cloud LLM call bounded by a
-> shared daily budget, so a crossing can go unreported when the budget is
-> spent or OpenRouter is unreachable. Do not rely on this plugin as your
-> sole battery safety alarm: pair it with a hardware or BMS alarm.
+> Battery crossings and recoveries publish locally, even offline or over budget. Keep an independent hardware or BMS alarm.
 
-## What's new in 0.8.2
+## What's new in 0.8.3
 
-0.8.2 is a maintenance release. The configuration panel builds on shared UI
-0.14.1 and webpack 5.112.0, and the development tools are current. Reports,
-settings, and the panel's behavior are unchanged from 0.8.1.
+Battery alerts now work offline, and you can check what a report would send before enabling cloud calls.
 
-- **Shared UI 0.14.1 panel.** The panel looks and behaves as in 0.8.1. The
-  newer webpack only reorders some of the panel's CSS declarations.
-- **Current development tools.** ESLint 10.13, typescript-eslint 8.71.2,
-  Vitest 5.0.5, Playwright 1.64.1, and markdownlint 0.42 run the checks. None
-  of them ship in the plugin.
+- **Local alerts.** Crossings and recoveries publish immediately. In cloud mode, a model reply can add context to the log without changing the alarm.
+- **Request preview.** Select **Local mode** and save without a key. Open **Edit prompt** and choose **Preview saved request** to inspect the data and provider rules.
+- **More reliable reports.** Weather alerts use recent observations. Failed reports preserve active warnings. Long prompts prioritize raised engine notifications and flag omitted data.
+- **Updated model and panel.** New installations use Claude Haiku 5.5. Saved models and prompt overrides are preserved. The panel uses `signalk-nearlcrews-ui` 0.15.0.
 
-See the [v0.8.2 changelog entry](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/CHANGELOG.md#v082) and the
-[full release history](https://github.com/NearlCrews/signalk-openrouter-companion/releases).
-
-## What it does
-
-Signal K is an open marine data standard that streams a boat's navigation,
-environment, and electrical data over a single API. OpenRouter Companion
-watches that data and, on a schedule, a Signal K PUT, or a vessel event
-(an engine stop, a battery threshold crossing), sends the relevant
-telemetry to an OpenRouter-hosted model and publishes the model's
-plain-prose report as a Signal K notification: how the last engine session
-went, how the battery banks are doing, whether capacity is fading over the
-season, and where the local weather is heading.
-
-Spend is bounded by a per-day call cap, every run is appended to a JSONL
-log on the server, and the whole plugin is configured from a custom panel
-in the Signal K admin UI.
+See the [v0.8.3 changelog entry](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/CHANGELOG.md#v083) and the [full release history](https://github.com/NearlCrews/signalk-openrouter-companion/releases).
 
 ## Features
 
-- **Seven independent analyzers**: engine-session maintenance, battery
-  health, battery threshold alerts, capacity aging, engine performance
-  drift, sensor liveness, and a short-term weather outlook.
-- **Plain-prose reports** published as Signal K notifications, readable in
-  the Data Browser, each led by a headline short enough for a chartplotter
-  alert.
-- **Three trigger kinds**: a cron schedule, a Signal K PUT, or a vessel event
-  (an engine stop or a battery threshold crossing), each enabled per analyzer.
-- **A per-day OpenRouter call cap** (default 20 calls per UTC day) to
-  bound spend.
-- **A JSONL report log**: every run is appended to `reports.jsonl` in the
-  plugin's data directory, with the full report text.
-- **A custom React configuration panel** in the admin UI, built from the
-  accessible, theme-aware
-  [`signalk-nearlcrews-ui`](https://github.com/NearlCrews/signalk-nearlcrews-ui)
-  primitives. Signal K Admin reports the panel as unavailable if its remote
-  cannot load; it does not fall back to the JSON Schema form.
-- **Selectable history source** for the trend analyzers: QuestDB, InfluxDB
-  1.x, or InfluxDB 2.x through its InfluxQL compatibility API.
-- **NMEA 2000 bridging**: battery alerts carry stable alert ids that a
-  co-installed
-  [`signalk-nmea2000-emitter-cannon`](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon)
-  can forward to a chartplotter.
+- **Seven independent analyzers.** Engine-session maintenance, battery health, battery threshold alerts, capacity aging, engine performance drift, sensor liveness, and an opt-in weather outlook.
+- **Plain-prose Signal K notifications.** Readable in the Data Browser, each starting with a concise headline suitable for a chartplotter alert.
+- **Flexible triggers.** Run each analyzer on a cron schedule, a Signal K PUT request, or a vessel event (engine stop or battery threshold crossing).
+- **Daily spend cap.** Hard UTC daily call budget (default 20 calls/day) plus token and estimated cost reporting.
+- **Rotating report log.** Appends every run and its full text to `reports.jsonl` in the plugin data directory.
+- **Selectable history backends.** Uses QuestDB, InfluxDB 1.x, or InfluxDB 2.x (via InfluxQL compatibility) for trend analyzers.
+- **NMEA 2000 alert forwarding.** Battery alerts carry stable alert ids that [`signalk-nmea2000-emitter-cannon`](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon) can forward to a chartplotter.
+- **Accessible configuration panel.** Built on [`signalk-nearlcrews-ui`](https://github.com/NearlCrews/signalk-nearlcrews-ui) with live status, prompt editing, manual Fire now triggers, and `Match Admin`, `Match device`, Light, Dark, and Night themes.
 
 ## Screenshots
 
@@ -83,252 +43,73 @@ in the Signal K admin UI.
 | Night theme | ![The configuration panel's live status grid and OpenRouter settings in the Night theme](assets/screenshots/panel-overview-night.png) |
 | Analyzer cards | ![The Analyzers section of the configuration panel, with one collapsible card per analyzer and Fire now, View reports, and Edit prompt controls](assets/screenshots/panel-analyzers.png) |
 
-## Architecture
-
-OpenRouter Companion is one plugin built from focused modules:
-
-- **One npm package.** Each monitoring domain is an `Analyzer` module
-  under `src/analyzers/`, wired through a shared registry; the trigger
-  router, rolling buffer, budget tracker, OpenRouter client, and history
-  providers live in `src/core/`.
-- **TypeScript 7, ESM.** esbuild bundles the backend to `dist/index.js`;
-  webpack with esbuild-loader bundles the React panel to
-  `public/remoteEntry.js` as a Module Federation remote the Signal K
-  admin UI loads.
-- **Shared panel foundations.** `signalk-nearlcrews-ui` supplies the layout,
-  fields, status components, action bar, and light, dark, and night themes.
-  React and React DOM are supplied by the Signal K admin host. Fresh profiles
-  start in Auto, which follows an explicit host theme and otherwise stays
-  Light. System follows the operating-system preference, and all explicit
-  choices persist under the shared key.
-- **Binnacle-aligned verification.** TypeScript, Biome, ESLint, dependency
-  boundaries, dead-code checks, Vitest, Playwright, package validation, size
-  budgets, workflow security, and dependency audits share the same gate
-  structure. Signal K
-  integration checks cover both the declared 2.25 floor and the latest server.
-
-See the [development guide](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/docs/DEVELOPMENT.md) for the full module map
-and the analyzer extension point.
-
 ## Requirements
 
-- [Signal K server](https://github.com/SignalK/signalk-server) 2.25.0 or newer,
-  before 3.0.0. Version 2.25 added the ESM configurator-container loading this
-  panel requires.
+- [Signal K server](https://github.com/SignalK/signalk-server) 2.25.0 or newer, before 3.0.0. Version 2.25 added the ESM configurator-container loading this panel requires.
 - Node.js 22.18 or newer.
-- A browser with native CSS `@scope`: Chromium or Edge 120+, Firefox 146+, or
-  Safari 17.4+.
-- An [OpenRouter](https://openrouter.ai) API key, set in the plugin's
-  admin panel. Calls are billed per token.
-- Optional: one supported history writer and database:
-  [`signalk-questdb`](https://www.npmjs.com/package/signalk-questdb),
-  [`signalk-to-influxdb`](https://www.npmjs.com/package/signalk-to-influxdb)
-  for InfluxDB 1.x, or
-  [`signalk-to-influxdb2`](https://www.npmjs.com/package/signalk-to-influxdb2)
-  for InfluxDB 2.x. The `aging` and `drift` analyzers require history, the
-  `forecast` analyzer uses it as an optional baseline, and the other four work
-  without it.
+- A browser with native CSS `@scope`: Chromium or Edge 124+, Firefox 146+, or Safari 17.5+.
+- An [OpenRouter](https://openrouter.ai) API key for paid reports only.
+- Optional history writer and database for trend analyzers: [`signalk-questdb`](https://www.npmjs.com/package/signalk-questdb), [`signalk-to-influxdb`](https://www.npmjs.com/package/signalk-to-influxdb) (1.x), or [`signalk-to-influxdb2`](https://www.npmjs.com/package/signalk-to-influxdb2) (2.x). `aging` and `drift` require history; `forecast` uses it optionally; the other four work without it.
 
 ## Installation
 
-Install from the Signal K admin UI under **Apps and Plugins, then Store**, or
-from npm:
+Install from the Signal K admin UI under **Apps and Plugins, then Store**, or from npm:
 
 ```bash
 cd ~/.signalk
 npm install signalk-openrouter-companion
 ```
 
-From source:
+For source builds and local linking, see the [development guide](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/docs/DEVELOPMENT.md).
 
-```bash
-git clone https://github.com/NearlCrews/signalk-openrouter-companion.git
-cd signalk-openrouter-companion
-npm install
-npm run build
-ln -s "$(pwd)" ~/.signalk/node_modules/signalk-openrouter-companion
-```
+## Quick start
 
-Then enable it under **Apps and Plugins, then Plugin Configuration** and set your
-OpenRouter API key in the panel that opens.
+1. Open **Apps and Plugins, then Plugin Configuration** and enable **OpenRouter Companion**.
+2. Select **Local mode** or enter an OpenRouter API key. Save before testing connectivity.
+3. Keep the default model (`anthropic/claude-haiku-5.5`) and daily call cap (20), or adjust them for your budget.
+4. Select your history source (**Disabled**, **QuestDB**, or **InfluxDB**) if you use `aging`, `drift`, or historical weather baselines.
+5. Enable the **forecast** analyzer if you have an onboard barometer/anemometer or [`signalk-virtual-weather-sensors`](https://www.npmjs.com/package/signalk-virtual-weather-sensors).
+6. Save your settings and review reports from any analyzer card or in the Data Browser.
+
+See the [configuration guide](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/docs/CONFIGURATION.md) for InfluxDB setup, JSON-only provider routing, Bring-Your-Own-Key cost notes, retry behavior, and notification corroboration rules.
 
 ## Configuration
 
-The plugin ships a custom admin panel that replaces the default Signal K
-plugin form. The main settings:
-
 | Setting | Description | Default |
-| --------- | ------------- | --------- |
-| OpenRouter API key | Required. Key from openrouter.ai. | n/a |
-| Model | OpenRouter model slug. | anthropic/claude-haiku-5.5 |
-| Maximum calls per day | Hard cap on analyzer OpenRouter calls per UTC day, to bound spend. Accepts 1 to 1000. The panel's Test button is exempt and makes a billed call of its own, rate-limited separately. | 20 |
-| History source | Disabled, QuestDB, or InfluxDB for the trend analyzers. | QuestDB; `http://localhost:9000` |
-| Analyzers | Each of the seven can be enabled or disabled independently. | six on by default; the weather outlook is opt-in |
-
-For InfluxDB 1.x, select InfluxDB and enter the server URL, database, and any
-username and password used by `signalk-to-influxdb`. The provider reads the
-writer's measurement-per-Signal-K-path layout, numeric `value` field, and
-`context` tag for this vessel.
-
-For InfluxDB 2.x, configure `signalk-to-influxdb2` first so its DBRP mapping is
-available, then select version 2 in this panel. Enter the DBRP database name,
-and enter an InfluxDB API token in the password field. Leave the username blank
-to use token authentication, or enter a v1-compatible username to use Basic
-authentication with the token as its password. This provider reads the
-writer's numeric `value` field and `self=true` tag. It does not require Flux
-access or a second time-series database.
-
-Advanced settings (engine RPM thresholds, cell-imbalance settle times,
-trend window lengths, custom cron patterns) are not in the panel; they
-live in the saved JSON config at
-`~/.signalk/plugin-config-data/signalk-openrouter-companion.json`.
-
-Advanced OpenRouter settings, edited in the saved JSON config under
-`openrouter`. Leave the `provider` block unset and your OpenRouter account
-settings govern where prompts are routed and how long providers retain them,
-which matters because the prompts carry vessel telemetry. Tight routing can
-also leave no eligible provider and fail a run:
-
-| Key | Meaning | Default |
-| ----- | --------- | --------- |
-| `fallbackModels` | Ordered list of model slugs to try if the primary is unavailable. | none |
-| `provider.sort` | Routing preference: `price`, `throughput`, or `latency`. | unset |
-| `provider.maxPrice` | Per-call price ceiling. `prompt` and `completion` are USD per million tokens; `request` is a flat USD per request. | unset |
-| `provider.allowFallbacks` | When `false`, a run fails rather than substituting another provider. | unset; OpenRouter default: `true` |
-| `provider.dataCollection` | Set to `deny` to route only to providers that do not retain request data. Also available in the panel. | unset; OpenRouter default: `allow` |
-| `provider.zdr` | Require zero-data-retention providers. | unset; OpenRouter default: `false` |
-
-Token use and estimated cost per day are shown in the panel status block, and
-per-report model and cost are recorded in `reports.jsonl`. The cost figure is
-OpenRouter's reported `usage.cost`. If you use a Bring-Your-Own-Key provider,
-that figure reflects only OpenRouter's fee, not the upstream provider charge,
-so it understates true spend.
-
-A tight provider configuration (a low `maxPrice`, `dataCollection: deny`,
-`zdr: true`, or `allowFallbacks: false`) can leave no eligible provider.
-OpenRouter reports that as a 503, the same status it uses for an overloaded
-provider, and the plugin tells the two apart by the error body. An overloaded
-provider is retried with the same backoff as a rate limit, honoring
-`Retry-After` up to one minute. A routing failure is not retried: the run
-fails fast with OpenRouter's routing message, and the failure report reminds
-you to check the provider preferences above and the model list.
+| --- | --- | --- |
+| OpenRouter API key | Required for cloud reports. | n/a |
+| Model | OpenRouter model slug. | `anthropic/claude-haiku-5.5` |
+| Maximum calls per day | Hard cap on analyzer calls per UTC day (1 to 1000). The Test button is rate-limited separately. | 20 |
+| History source | Disabled, QuestDB, or InfluxDB (1.x or 2.x) for trend analyzers. | QuestDB; `http://localhost:9000` |
+| Analyzers | Enable or disable each of the seven analyzers independently. | six on; `forecast` opt-in |
 
 ## Analyzers
 
-Seven analyzers ship; six are enabled by default. The weather outlook is
-opt-in because it benefits from a barometer or anemometer on the vessel
-and is more chatty than the per-event analyzers. The two history-backed
-trend analyzers need a few weeks of history before their reports are
-meaningful.
-
-- **maintenance**: a short narrative of each completed engine session.
-  Fires when the engine stops.
-- **health**: a daily snapshot of every battery bank.
-- **alerts**: real-time battery threshold crossings (low state of charge,
-  cell imbalance), as alarm-grade notifications.
-- **aging**: a monthly look at battery capacity loss per bank over two
-  configurable windows (default 30 and 90 days). Reads the selected history
-  source.
-- **drift**: a weekly look at engine fuel economy and per-RPM drift
-  against a configurable trailing baseline (default 30 days). Reads
-  the selected history source.
-- **liveness**: a daily check that the data the other analyzers depend on
-  is still flowing, flagging stale and multi-source paths.
-- **forecast**: a short-term weather outlook. Reads how barometric
-  pressure, wind, temperature, and (when available) cloud, visibility,
-  and precipitation are trending, then predicts how conditions develop
-  over the next few hours. Works with a real onboard barometer and
-  anemometer, or with
-  [`signalk-virtual-weather-sensors`](https://www.npmjs.com/package/signalk-virtual-weather-sensors).
-  A severity-floor dropdown sets when the outlook raises an alarm. Runs
-  every 3 hours by default.
-
-Reports publish as informational notifications (`state: nominal`). The
-`alerts` analyzer publishes true alerts with a stable alert id, which a
-co-installed
-[`signalk-nmea2000-emitter-cannon`](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon)
-can forward to a NMEA 2000 chartplotter. The `forecast` analyzer publishes
-its outlook at `state: nominal` and escalates to an alert state when the
-predicted severity meets the configured floor. A grade above `alert` sounds
-only when the observed pressure, wind, or dew point trend corroborates it; an
-uncorroborated grade is capped at `alert` and published visual only.
-
-> [!IMPORTANT]
-> The `alerts` analyzer writes its alert text with an OpenRouter call, so
-> a battery crossing is reported only when that call succeeds and the
-> shared daily budget (Maximum calls per day) is not yet exhausted. If the
-> budget is spent, or OpenRouter is unreachable, a crossing may not raise
-> a notification at the helm. The underlying detection still runs, but the
-> operator-facing alarm depends on a cloud call. A recovery needs no call, so
-> it always clears the alert. Do not rely on this as your sole battery safety
-> alarm: pair it with a hardware or BMS alarm, and set the daily budget high
-> enough to cover your expected crossings.
+- **maintenance:** narrative summary of each completed engine session (fires on engine stop).
+- **health:** daily snapshot of every battery bank.
+- **alerts:** real-time battery threshold crossings (low SoC, cell imbalance) published with stable alert ids for NMEA 2000 forwarding. Both transitions work offline.
+- **aging:** monthly battery capacity loss per bank over configurable windows (default 30 and 90 days; requires history).
+- **drift:** weekly engine fuel economy and per-RPM drift against a trailing baseline (default 30 days; requires history).
+- **liveness:** daily check for stale or multi-source paths that other analyzers depend on.
+- **forecast:** opt-in weather outlook every 3 hours from barometric, wind, and weather trends (works with onboard sensors or [`signalk-virtual-weather-sensors`](https://www.npmjs.com/package/signalk-virtual-weather-sensors)); corroboration and severity-floor rules are documented in the [configuration guide](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/docs/CONFIGURATION.md#forecast-severity-floor-and-corroboration).
 
 ## Documentation
 
-- [Development guide](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/docs/DEVELOPMENT.md): architecture, the analyzer
-  extension point, the REST API, build, and tests
+- [Configuration guide](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/docs/CONFIGURATION.md)
+- [Development guide](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/docs/DEVELOPMENT.md)
 - [Changelog](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/CHANGELOG.md)
 - [Contributing](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/.github/CONTRIBUTING.md)
 - [Security policy](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/.github/SECURITY.md)
 
-## Development
-
-The published plugin runs on Node 22.18 or newer. Building from source requires
-Node 22.22.2+, Node 24.15+, or Node 26, with TypeScript 7 for development. The
-checked-in `.node-version` selects Node 22.22.2. The primary CI gate runs on
-Node 26 with npm 11.18.0, and Signal K plugin CI checks Node 22, 24, and 26
-across its desktop platforms.
-
-```bash
-git clone https://github.com/NearlCrews/signalk-openrouter-companion.git
-cd signalk-openrouter-companion
-npm install          # install dependencies
-npx playwright install --with-deps chromium firefox webkit # one-time browser setup
-npm run build        # bundle the backend and the panel
-npm test             # Vitest suite
-npm run type-check   # type-check without emitting
-npm run lint         # code, documentation, and spelling checks
-npm run lint:fix     # lint and auto-fix
-npm run verify       # static checks, coverage, build, and size budgets
-npm run test:browser # current production panel build in Chromium
-npm run test:browser:with-build # build, then run the Chromium panel test
-npm run verify:release # cross-browser, package, and dependency audit gate
-npm run hooks        # enable the repository's commit and push hooks
-npm run clean        # remove dist/ and public/
-```
-
-The push hook runs `npm run verify`. Run `npm run verify:browser` as well when
-the panel changes, and `npm run verify:release` before release approval. See the [development guide](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/docs/DEVELOPMENT.md) for the full
-workflow.
-
 ## License
 
-Apache-2.0: see the [license](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/LICENSE) for the full text. The software is
-provided "AS IS", without warranty of any kind. Treat the generated
-reports and alerts as advisory, and keep independent engine and battery
-monitoring in place. Bundled dependency attributions are in
-[third-party notices](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/THIRD_PARTY_NOTICES.md).
-
-## Acknowledgments
-
-Written and maintained by [Nearl Crews](https://github.com/NearlCrews).
-
-- [Signal K Project](https://signalk.org/) for the open marine data
-  standard
-- [OpenRouter](https://openrouter.ai) for the unified LLM API
-- [QuestDB](https://questdb.io) for the time-series database the trend
-  analyzers read
-- [InfluxData](https://www.influxdata.com) for the InfluxDB history source
-
-OpenRouter Companion pairs well with sibling plugins such as
-[`signalk-virtual-weather-sensors`](https://www.npmjs.com/package/signalk-virtual-weather-sensors)
-and [`signalk-nmea2000-emitter-cannon`](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon).
+Apache-2.0: see the [license](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/LICENSE) for the full text. Bundled dependency attributions are in [third-party notices](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/THIRD_PARTY_NOTICES.md). The software is provided "AS IS", without warranty of any kind. Treat generated reports and alerts as advisory, and keep independent engine and battery monitoring in place.
 
 ## Support
 
-Find this plugin useful? You can support its continued development by
-[buying me a coffee](https://www.buymeacoffee.com/nearlcrews).
+Written and maintained by [Nearl Crews](https://github.com/NearlCrews). Thanks to the [Signal K Project](https://signalk.org/), [OpenRouter](https://openrouter.ai), [QuestDB](https://questdb.io), and [InfluxData](https://www.influxdata.com). Pairs well with [`signalk-virtual-weather-sensors`](https://www.npmjs.com/package/signalk-virtual-weather-sensors) and [`signalk-nmea2000-emitter-cannon`](https://github.com/NearlCrews/signalk-nmea2000-emitter-cannon).
+
+Find this plugin useful? You can support its continued development by [buying me a coffee](https://www.buymeacoffee.com/nearlcrews).
 
 - [Report a bug](https://github.com/NearlCrews/signalk-openrouter-companion/issues/new?template=bug_report.yml)
 - [Request a feature](https://github.com/NearlCrews/signalk-openrouter-companion/issues/new?template=feature_request.yml)

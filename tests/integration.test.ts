@@ -206,8 +206,12 @@ describe('integration: engine session -> report', () => {
     expect(v.state).toBe('alert');
     expect(v.message).toContain('25%');
 
-    const entry = await lastLogEntry(dir);
-    expect(entry.analyzer).toBe('alerts');
+    await vi.waitFor(async () => {
+      const entry = await lastLogEntry(dir);
+      expect(entry.analyzer).toBe('alerts');
+      expect(entry.report).toContain('Investigate house loads');
+    });
+    expect(app.published.filter((p) => isHouseLowSocAlert(p.delta))).toHaveLength(1);
 
     // Nothing maintains the alert once the plugin is off, so stop() clears it.
     await plugin.stop();

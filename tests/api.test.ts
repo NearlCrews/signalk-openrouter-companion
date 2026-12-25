@@ -110,6 +110,7 @@ describe('plugin REST API', () => {
         'GET /api/openrouter/models',
         'GET /api/status',
         'POST /api/analyzers/:id/fire',
+        'POST /api/analyzers/:id/preview',
         'POST /api/influxdb/test',
         'POST /api/openrouter/test',
         'POST /api/questdb/test',
@@ -323,6 +324,76 @@ describe('plugin REST API', () => {
       expect(r.status).toBe(401);
       expect(r.body).toMatchObject({ ok: false, status: 401, error: 'invalid key' });
     });
+  });
+
+  it('runs local alerts without a key, blocks manual cloud paths, and keeps previews available', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const path = 'electrical.batteries.house.capacity.stateOfCharge';
+    app.availablePaths = ['electrical.batteries.house.voltage', path];
+    const plugin = createPlugin(app as never);
+    const { router, routes } = makeRecordingRouter();
+    plugin.registerWithRouter(router);
+    plugin.start(
+      { openrouter: { localOnly: true }, history: { source: 'none' } } as never,
+      () => {},
+    );
+    await plugin._whenReady();
+    const stream = app.busFor<{ value: number; timestamp: string; $source: string }>(path);
+    for (const value of [0.8, 0.2, 0.8])
+      stream.push({ value, timestamp: new Date().toISOString(), $source: 'test' });
+    await vi.waitFor(() => expect(app.published).toHaveLength(2));
+    expect(app.registeredPuts).toHaveLength(0);
+    const req = { params: { id: 'maintenance' } };
+    expect((await call(routes, 'post', '/api/analyzers/:id/fire', req)).status).toBe(409);
+    expect((await call(routes, 'post', '/api/openrouter/test')).status).toBe(409);
+    expect((await call(routes, 'get', '/api/openrouter/models')).body).toMatchObject({ data: [] });
+    expect((await call(routes, 'get', '/api/status')).body).toMatchObject({
+      openrouter: { callsToday: 0, localOnly: true },
+    });
+    expect((await call(routes, 'post', '/api/analyzers/:id/preview', req)).status).toBe(200);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await plugin.stop();
+  });
+
+  it('previews disabled analyzers with saved routing and no completion or credentials', async () => {
+    const request = vi.fn();
+    vi.stubGlobal('fetch', request);
+    app.setSelfPath('electrical.batteries', { house: { voltage: { value: 12.3 } } });
+    const plugin = createPlugin(app as never);
+    const { router, routes } = makeRecordingRouter();
+    plugin.registerWithRouter(router);
+    plugin.start(
+      {
+        openrouter: {
+          apiKey: 'sk-secret',
+          provider: { zdr: true, maxPrice: { prompt: 1, secret: 'sk-secret' } },
+        },
+        history: { source: 'none' },
+        analyzers: { health: { enabled: false, customSystemPrompt: 'example override' } },
+      } as never,
+      () => {},
+    );
+    await plugin._whenReady();
+    request.mockClear();
+    const preview = (id: string) =>
+      call(routes, 'post', '/api/analyzers/:id/preview', { params: { id } });
+    const health = await preview('health');
+    expect(health.body).toMatchObject({
+      example: false,
+      body: { provider: { zdr: true }, max_tokens: 8000 },
+    });
+    expect(JSON.stringify(health.body)).toContain('example override');
+    expect(JSON.stringify(health.body)).toContain('house');
+    expect(JSON.stringify(health.body)).not.toContain('sk-secret');
+    const example = await preview('alerts');
+    expect(example.body).toMatchObject({ example: true });
+    expect(JSON.stringify(example.body)).not.toContain('house');
+    expect((await preview('forecast')).body).toMatchObject({ body: null });
+    expect((await preview('missing')).status).toBe(404);
+    expect(request).not.toHaveBeenCalled();
+    expect(app.published).toHaveLength(0);
+    await plugin.stop();
   });
 
   describe('/api/analyzers/:id/fire handler', () => {
@@ -632,7 +703,17 @@ describe('plugin REST API', () => {
         null,
         'c/d',
         { id: 7, name: 'numeric id' },
-        { id: 'e/f', name: 3 },
+        { id: '  ' },
+        { id: 'batch/only:batch' },
+        { id: 'batch/other', endpoints: ['/api/v1/batches'] },
+        { id: 'audio/only', architecture: { input_modalities: ['audio'] } },
+        { id: 'image/only', architecture: { output_modalities: ['image'] } },
+        {
+          id: 'e/f',
+          name: 3,
+          endpoints: ['/api/v1/chat/completions'],
+          architecture: { input_modalities: ['text'], output_modalities: ['text', 'image'] },
+        },
       ];
       vi.stubGlobal(
         'fetch',

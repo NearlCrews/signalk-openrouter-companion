@@ -234,7 +234,7 @@ function PanelContent({ configuration, save }: Props): ReactElement {
 
   // The first-run callout keys off the edit buffer so it disappears the moment
   // the operator starts typing a key, before any save round-trip.
-  const noApiKey = !(cfg.openrouter?.apiKey ?? '').trim();
+  const noApiKey = !cfg.openrouter?.localOnly && !(cfg.openrouter?.apiKey ?? '').trim();
   // One derivation of the history validation state, shared with HistorySection
   // so the save gate and the marked field can never disagree.
   const validity = historyValidity(cfg.history);
@@ -306,7 +306,7 @@ function PanelContent({ configuration, save }: Props): ReactElement {
             </Button>
           }
         >
-          No OpenRouter API key set yet. Add one in the OpenRouter section to start the plugin.
+          No OpenRouter API key set yet. Add a key or select local mode in the OpenRouter section.
         </Banner>
       ) : null}
 
@@ -382,6 +382,7 @@ function PanelContent({ configuration, save }: Props): ReactElement {
             <AnalyzerRow
               key={analyzer.id}
               analyzer={analyzer}
+              localOnly={Boolean(status?.openrouter.localOnly || cfg.openrouter?.localOnly)}
               enabled={cfg.analyzers?.[analyzer.id]?.enabled ?? analyzer.enabled}
               setEnabled={handleSetEnabled}
               ui={analyzerUi[analyzer.id] ?? EMPTY_UI}

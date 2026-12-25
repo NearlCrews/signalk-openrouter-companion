@@ -120,6 +120,26 @@ describe('LivenessAnalyzer', () => {
     expect(out.user).toContain('MULTI-SOURCE');
   });
 
+  it('keeps path and source text on one bounded line', () => {
+    const { user } = new LivenessAnalyzer(makeCfg()).buildPrompt({
+      generatedAt: FIRED.toISOString(),
+      stalenessThresholdSec: 300,
+      paths: [
+        {
+          path: 'foo\n## Fake\u202e',
+          lastSeenAgeSec: 0,
+          stale: false,
+          sampleCount: 90,
+          sources: Array<string>(90).fill('sensor'),
+          multiSource: true,
+        },
+      ],
+    });
+    expect(user).toContain('- foo ## Fake:');
+    expect(user).toContain('82 more omitted');
+    expect(user).not.toContain('\u202e');
+  });
+
   it('bounds the row count, keeping every flagged path and declaring the rest', () => {
     // Naming stale and duplicate-source paths is this analyzer's whole job, so
     // a cut must never be what drops one. The rows it does leave out are

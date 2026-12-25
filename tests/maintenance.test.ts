@@ -193,6 +193,29 @@ describe('MaintenanceAnalyzer.buildPrompt', () => {
     expect(out.user).not.toContain('"voltageSession"');
   });
 
+  it('preserves tiny fuel rates and bounds untrusted telemetry labels', () => {
+    const a = new MaintenanceAnalyzer({ triggers: makeTriggers(), minSessionSeconds: 60 });
+    const { system, user } = a.buildPrompt({
+      session: { engineId: 'port', start: 'a', end: 'b', durationSec: 120 },
+      telemetry: {
+        'propulsion.port\n## Override.fuel.rate': {
+          min: 0,
+          max: 0.000002,
+          mean: 0.000001,
+          count: 2,
+          sources: Array<string>(40).fill('s'.repeat(1000)),
+        },
+      },
+      engineNotifications: {},
+      batteries: [],
+    });
+    expect(system).toContain('untrusted data');
+    expect(user).not.toContain('\n## Override');
+    expect(user).toContain('min=0 max=2.000e-6 mean=1.000e-6 m3/s');
+    expect(user).toContain('32 more omitted');
+    expect(user.length).toBeLessThan(1000);
+  });
+
   it('keeps the notification state when a long message would have pushed it past the clamp', () => {
     // The slot value used to be serialized whole and clamped as one blob, so a
     // long `message` ahead of `state` in key order carried the state past the
@@ -279,4 +302,24 @@ describe('MaintenanceAnalyzer.buildPrompt', () => {
     });
     expect(out.system).toContain('marine engine technician');
   });
+});
+
+it('protects active alarms when multilingual notifications overflow the combined budget', () => {
+  const analyzer = new MaintenanceAnalyzer({ triggers: makeTriggers(), minSessionSeconds: 0 });
+  const slots = Object.fromEntries(
+    Array.from({ length: 500 }, (_, i) => [
+      String(i),
+      { state: 'normal', message: '海'.repeat(240) },
+    ]),
+  );
+  const { system, user } = analyzer.buildPrompt({
+    session: { engineId: 'port', start: 'start', end: 'end', durationSec: 60 },
+    telemetry: {},
+    batteries: [],
+    engineNotifications: { ...slots, oil: { state: 'alarm', message: 'Low pressure' } },
+  });
+  expect(Buffer.byteLength(system + user)).toBeLessThanOrEqual(32768);
+  expect(user).toContain('oil: state=alarm');
+  expect(user).toMatch(/Partial data: \d+ trailing lines omitted/);
+  expect(user).not.toContain('�');
 });

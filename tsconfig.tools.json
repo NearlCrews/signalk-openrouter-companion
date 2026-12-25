@@ -8,6 +8,7 @@
     "types": ["node", "react", "react-dom"]
   },
   "include": [
+    "scripts/**/*.ts",
     "fixtures/browser/**/*",
     "tests/browser/**/*",
     "playwright.config.ts",

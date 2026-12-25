@@ -159,9 +159,9 @@ export class ReportPublisher {
     const message = `${analyzerId} report unavailable: ${reason}`;
     const path = notificationReportPath(analyzerId);
     const standing = this.standing.get(path);
-    if (standing !== undefined && severityRank(standing.state) > FAILURE_STATE_RANK) {
-      // A report on this path is standing at alarm or emergency. Leave it
-      // alone: the weather has not changed because a call failed. The failure
+    if (standing && !standing.failure && severityRank(standing.state) >= FAILURE_STATE_RANK) {
+      // Replacing a real warn with a silent failure of the same rank would
+      // silence it and let clearFailure dismiss it without a recovery. The failure
       // is still recorded in the JSONL log the panel reads, and on the server
       // log, so the run is not silently forgotten.
       this.cfg.app.error(`${analyzerId}: ${reason} (holding the standing ${standing.state})`);
@@ -174,10 +174,7 @@ export class ReportPublisher {
           audible: opts.audible === true,
         }),
       );
-      // What stands on the path now is this failure, not the report it
-      // replaced. `warn` does not outrank itself, so a second failure
-      // republishes rather than being held, and the next successful report
-      // publishes the `normal` that clears this notice.
+      // A subsequent failure may replace this notice. A successful report clears it.
       this.standing.set(path, { state: FAILURE_STATE, failure: true });
     }
     await this.appendLog({
@@ -213,10 +210,7 @@ export class ReportPublisher {
 
   // `displayText` is what goes on the notification value (headline-clamped for
   // the chartplotter). `logText` is what lands in the JSONL log; defaults to
-  // displayText for callers that did not narrate separately. The alerts
-  // analyzer truncates the message to fit PGN 126985 but the full LLM report
-  // belongs in the log so an operator reviewing history sees the reasoning,
-  // not just the headline.
+  // displayText. Battery enrichment is a separate log-only entry.
   // `audible` is the same choice `publishFailure` takes: false keeps a state
   // that would otherwise sound the helm alarm visual-only. The forecast
   // analyzer publishes an outlook its own telemetry does not corroborate that
@@ -319,6 +313,10 @@ export class ReportPublisher {
         },
       ],
     };
+  }
+
+  async logOnly(text: string, meta: PublishMeta): Promise<void> {
+    await this.appendLog(this.buildEntry(text, meta, new Date()));
   }
 
   private buildEntry(text: string, meta: PublishMeta, now: Date): JsonlEntry {

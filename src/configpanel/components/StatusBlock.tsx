@@ -54,7 +54,9 @@ export const StatusBlock = memo(function StatusBlock({
   // cap is configured. Read before the branches below, since a hook cannot sit
   // behind an early return.
   const { hintId: testHintId, hint: testHint } = useControlHint(
-    'The test makes one paid OpenRouter call, and it does not count against the daily cap.',
+    status?.openrouter.localOnly
+      ? 'Local mode disables OpenRouter tests.'
+      : 'The test makes one paid OpenRouter call, and it does not count against the daily cap.',
   );
   // Nothing here is a live region: every element below mounts together with the
   // text it carries, which a screen reader may never observe as a change. The
@@ -74,11 +76,9 @@ export const StatusBlock = memo(function StatusBlock({
   return (
     <Stack gap={3}>
       <MetricGrid>
-        {/* The plugin answers the status route only once a key is configured,
-         * so a snapshot here means the key is set. */}
         <Metric
           label="OpenRouter API key"
-          value="Configured"
+          value={openrouter.localOnly ? 'Local mode' : 'Configured'}
           detail={`Model: ${openrouter.model}`}
           tone="success"
         />
@@ -113,6 +113,7 @@ export const StatusBlock = memo(function StatusBlock({
         <Cluster gap={3}>
           <Button
             variant="primary"
+            ariaDisabled={status?.openrouter.localOnly}
             loading={testing}
             loadingLabel="Testing"
             aria-describedby={testHintId}

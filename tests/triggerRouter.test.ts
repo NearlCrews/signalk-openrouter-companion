@@ -4,6 +4,7 @@ import type { Analyzer, BatteryEventKind, TriggerCtx } from '../src/analyzers/An
 import { AlertAnalyzer } from '../src/analyzers/alerts.js';
 import type { AnalyzerId } from '../src/analyzers/ids.js';
 import { BudgetTracker } from '../src/core/budget.js';
+import { boundedPrompt } from '../src/core/cfg.js';
 import { TriggerRouter } from '../src/core/triggerRouter.js';
 import { cleanupTmpDir, makeRouter, makeRouterDeps, makeTmpDir } from './_mocks.js';
 
@@ -177,52 +178,32 @@ describe('TriggerRouter', () => {
     expect(mocks.complete).not.toHaveBeenCalled();
   });
 
-  // Pins the DOCUMENTED P2-6 behavior: when the shared daily budget is
-  // exhausted, runOne returns before any publish, so a battery-event run
-  // (the alerts safety analyzer) publishes NOTHING, not even a failure
-  // notification. The crossing is still detected upstream by batteryMonitor;
-  // only the helm notification is gated. This is called out in the schema
-  // description and README as "not your sole battery safety alarm". A future
-  // change must not silently alter this, hence the lock.
-  it('publishes nothing on a budget-exhausted run (documented safety-alert gating)', async () => {
-    const alerts = makeAnalyzer({
-      id: 'alerts',
-      triggers: [{ kind: 'battery-event', subkind: 'low-soc-enter' }],
-      failureAudible: true,
-    });
-    const { router, mocks } = makeRouter([alerts]);
-    mocks.canSpend.mockReturnValue(false);
-    await router.dispatch({
-      kind: 'battery-event',
-      firedAt: new Date(),
-      bankId: 'house',
-      batteryEvent: { subkind: 'low-soc-enter' },
-    });
+  it('never charges for an oversized system prompt', async () => {
+    const analyzer = makeAnalyzer({ id: 'health', triggers: [] });
+    analyzer.buildPrompt = () => boundedPrompt('海'.repeat(10000), ['value']);
+    const { router, mocks } = makeRouter([analyzer]);
+    expect(await router.runById('health', { kind: 'cron', firedAt: new Date() })).toBe('failed');
     expect(mocks.recordCall).not.toHaveBeenCalled();
-    expect(alerts.publishOutput).not.toHaveBeenCalled();
-    expect(mocks.publishFailure).not.toHaveBeenCalled();
-    expect(mocks.publishReport).not.toHaveBeenCalled();
+    expect(mocks.complete).not.toHaveBeenCalled();
   });
 
-  it('returns the "budget-exhausted" outcome for a battery-event run past the daily cap', async () => {
-    // Complements the no-publish lock above by pinning the RunOutcome value
-    // itself, the signal the REST fire endpoint and in-process callers read to
-    // tell a real report from a silent skip. runById surfaces the outcome
-    // directly, where dispatch returns void.
-    const alerts = makeAnalyzer({
-      id: 'alerts',
-      triggers: [{ kind: 'battery-event', subkind: 'low-soc-enter' }],
-    });
-    const { router, mocks } = makeRouter([alerts]);
+  it('raises a local battery alert even when no model calls remain', async () => {
+    const { router, mocks } = makeRouter([batteryAlerts()]);
     mocks.canSpend.mockReturnValue(false);
-    const outcome = await router.runById('alerts', {
-      kind: 'battery-event',
-      firedAt: new Date(),
-      bankId: 'house',
-      batteryEvent: { subkind: 'low-soc-enter', soc: 0.25 },
-    });
-    expect(outcome).toBe('budget-exhausted');
+    expect(await router.dispatch(batteryCtx('house', 'low-soc-enter'))).toEqual(['reported']);
+    expect(mocks.publishOnPath.mock.calls[0]?.[2]).toMatchObject({ state: 'alert' });
+    expect(mocks.recordCall).not.toHaveBeenCalled();
     expect(mocks.complete).not.toHaveBeenCalled();
+    expect(mocks.publishFailure).not.toHaveBeenCalled();
+  });
+
+  it('keeps the local alarm when enrichment fails', async () => {
+    const { router, mocks } = makeRouter([batteryAlerts()]);
+    mocks.complete.mockRejectedValue(new Error('offline'));
+    expect(await router.dispatch(batteryCtx('house', 'low-soc-enter'))).toEqual(['reported']);
+    expect(mocks.publishOnPath).toHaveBeenCalledTimes(1);
+    expect(mocks.publishFailure).not.toHaveBeenCalled();
+    expect(mocks.setError).not.toHaveBeenCalled();
   });
 
   it('does not record usage but does record the call and publishes a failure on a failed LLM call', async () => {
@@ -537,7 +518,7 @@ describe('TriggerRouter', () => {
     // once the cap is spent.
     const a = makeAnalyzer({ id: 'health', triggers: [] });
     const { deps, mocks } = makeRouterDeps();
-    let approve: ((previous: { timedOut: boolean }) => Promise<boolean>) | undefined;
+    let approve: ((previous: { mayHaveBeenBilled: boolean }) => Promise<boolean>) | undefined;
     mocks.complete.mockImplementation(async (args) => {
       approve = (args as { beforeRetry?: typeof approve }).beforeRetry;
       return {
@@ -551,14 +532,14 @@ describe('TriggerRouter', () => {
     expect(mocks.recordCall).toHaveBeenCalledTimes(1);
     if (!approve) throw new Error('the router did not pass a beforeRetry hook');
     // A 429 or gateway fault produced no generation: free, and not re-checked.
-    expect(await approve({ timedOut: false })).toBe(true);
+    expect(await approve({ mayHaveBeenBilled: false })).toBe(true);
     expect(mocks.recordCall).toHaveBeenCalledTimes(1);
     // A timeout may have been billed upstream: count it.
-    expect(await approve({ timedOut: true })).toBe(true);
+    expect(await approve({ mayHaveBeenBilled: true })).toBe(true);
     expect(mocks.recordCall).toHaveBeenCalledTimes(2);
     // Past the cap, the ladder ends rather than spending further.
     mocks.canSpend.mockReturnValue(false);
-    expect(await approve({ timedOut: true })).toBe(false);
+    expect(await approve({ mayHaveBeenBilled: true })).toBe(false);
     expect(mocks.recordCall).toHaveBeenCalledTimes(2);
   });
 
@@ -607,9 +588,8 @@ describe('TriggerRouter', () => {
     const houseEnter = fire('house', 'low-soc-enter', 1000);
     // A different bank is a different subject: it must not contend at all.
     expect(await fire('console', 'low-soc-enter', 1100)).toEqual(['reported']);
-    // The same bank and kind is the same subject, so the recovery serializes
-    // behind the alarm it clears rather than racing or vanishing.
-    expect(await fire('house', 'low-soc-exit', 1200)).toEqual(['queued']);
+    expect(await fire('house', 'low-soc-exit', 1200)).toEqual(['reported']);
+    expect(mocks.publishOnPath).toHaveBeenCalledTimes(3);
     releaseHouseEnter();
     expect(await houseEnter).toEqual(['reported']);
 
@@ -622,8 +602,8 @@ describe('TriggerRouter', () => {
     // house alarm, on the same path and the same emitter cache slot, so it
     // cannot be overtaken by the alert it is there to clear.
     expect(published).toEqual([
-      'alert notifications.electrical.batteries.console.lowSoc',
       'alert notifications.electrical.batteries.house.lowSoc',
+      'alert notifications.electrical.batteries.console.lowSoc',
       'normal notifications.electrical.batteries.house.lowSoc',
     ]);
   });
@@ -658,17 +638,38 @@ describe('TriggerRouter', () => {
     });
   });
 
+  it('keeps other failures visible when one analyzer recovers', async () => {
+    const { router, mocks } = makeRouter([
+      makeAnalyzer({ id: 'health', triggers: [] }),
+      makeAnalyzer({ id: 'drift', triggers: [] }),
+    ]);
+    const ctx = { kind: 'cron' as const, firedAt: new Date() };
+    mocks.complete
+      .mockRejectedValueOnce(new Error('first'))
+      .mockRejectedValueOnce(new Error('second'));
+    await router.runById('health', ctx);
+    await router.runById('drift', ctx);
+    await router.runById('drift', ctx);
+    expect(mocks.setError).toHaveBeenLastCalledWith('Unresolved analyzer failures: health');
+    expect(mocks.setStatus).not.toHaveBeenCalled();
+    await router.runById('health', ctx);
+    expect(mocks.setStatus).toHaveBeenCalledWith('Running');
+  });
+
   it('clears the failure notice once every subject that failed has run again', async () => {
     const { router, mocks } = makeRouter([batteryAlerts()]);
-    mocks.complete.mockRejectedValueOnce(new Error('offline'));
+    mocks.publishOnPath.mockRejectedValueOnce(new Error('local failure'));
     await router.dispatch(batteryCtx('house', 'low-soc-enter'));
     expect(mocks.publishFailure).toHaveBeenCalledTimes(1);
     // Another bank's success says nothing about the alert the house bank lost.
     await router.dispatch(batteryCtx('console', 'low-soc-enter'));
+    router.noteDiscovery();
+    expect(mocks.setStatus).not.toHaveBeenCalled();
     expect(mocks.clearFailure).not.toHaveBeenCalled();
     await router.dispatch(batteryCtx('house', 'low-soc-exit'));
     expect(mocks.clearFailure).toHaveBeenCalledTimes(1);
     expect(mocks.clearFailure).toHaveBeenCalledWith('alerts');
+    expect(mocks.setStatus).toHaveBeenCalledWith('Running');
   });
 
   it('publishes nothing when the plugin stops while the model is answering', async () => {

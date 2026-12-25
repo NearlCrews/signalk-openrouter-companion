@@ -95,3 +95,7 @@ export function fmtSigned(v: number | null, opts: FmtOpts = {}): string {
   if (!isFiniteValue(v)) return nan;
   return signedFixed(v, digits);
 }
+
+// Added below a report the model did not finish, so a reader of the log knows
+// the rest is missing rather than unsaid.
+export const TRUNCATED_NOTE = '[The model reached its length limit, so this report is cut short.]';

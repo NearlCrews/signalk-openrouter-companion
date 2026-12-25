@@ -1,11 +1,13 @@
 import type { BufferSummary } from '../core/buffer.js';
 import {
   BATTERY_SI_UNITS_INSTRUCTION,
+  boundedPrompt,
   generatedLine,
   REPORT_BODY_INSTRUCTION,
   REPORT_HEADLINE_INSTRUCTION,
   resolveSystemPrompt,
   sanitizeProducerString,
+  TELEMETRY_INSTRUCTION,
 } from '../core/cfg.js';
 import { DAY_MS, fmtNumber } from '../core/format.js';
 import { bankPaths } from '../core/paths.js';
@@ -32,15 +34,16 @@ export type HealthCfg = AnalyzerBaseCfg;
 
 export const HEALTH_DEFAULT_SYSTEM_PROMPT = [
   'You are an experienced marine electrical specialist reading raw battery telemetry from a Signal K server.',
+  TELEMETRY_INSTRUCTION,
   BATTERY_SI_UNITS_INSTRUCTION,
   'Produce a concise plain-English daily report covering every battery bank.',
-  'For each bank: state of charge, voltage and current trends, cycle count, and cell balance (if cell data is present).',
+  'For each bank, report the available snapshot and 24-hour voltage range. A range and mean do not show direction. Current is a snapshot, positive when charging.',
   'Stick to facts present in the data. Do not speculate beyond what the numbers show.',
   'If you cannot identify a cause from the data, say so rather than guess.',
-  'Surface anything that looks unusual: voltage outside an obvious range for the bank, cell imbalance over the configured threshold, SoC drifting low.',
+  'Do not assume chemistry, nominal voltage or alarm thresholds. Compare cells only within one bank and describe the observed spread in V without declaring a threshold crossing.',
   REPORT_HEADLINE_INSTRUCTION,
   REPORT_BODY_INSTRUCTION,
-  'Mention each bank by name in one tight clause covering SoC, voltage, balance, and anything notable.',
+  'Mention each bank by name, with its available SoC, voltage, cycles and any notable readings.',
 ].join(' ');
 
 interface CellSnapshot {
@@ -104,12 +107,16 @@ export class HealthAnalyzer implements Analyzer<HealthInput> {
         { label: 'voltage 24h', summary: b.voltage24h },
       ]);
       if (b.cells) {
-        const cellLine = b.cells.map((c) => `${c.index}=${fmtNumber(c.voltage)}`).join(' ');
+        const cellLine = b.cells
+          .slice(0, 128)
+          .map((c) => `${c.index}=${fmtNumber(c.voltage)}`)
+          .join(' ');
         lines.push(`- cells: ${cellLine}`);
+        if (b.cells.length > 128) lines.push(`- ${b.cells.length - 128} more cells omitted.`);
       }
       lines.push('');
     }
-    return { system: this.systemPrompt, user: lines.join('\n') };
+    return boundedPrompt(this.systemPrompt, lines);
   }
 }
 
@@ -122,7 +129,7 @@ function collectCells(node: unknown): CellSnapshot[] {
   for (const [key, val] of Object.entries(node as Record<string, unknown>)) {
     const cm = key.match(CELL_KEY_RE);
     const indexStr = cm?.[1];
-    if (!indexStr) continue;
+    if (!indexStr || !Number.isSafeInteger(Number(indexStr))) continue;
     const v = readNumberAt(val, 'voltage');
     if (v == null) continue;
     out.push({ index: Number.parseInt(indexStr, 10), voltage: v });
@@ -131,8 +138,9 @@ function collectCells(node: unknown): CellSnapshot[] {
   const cellsContainer = (node as Record<string, unknown>).cells;
   if (cellsContainer && typeof cellsContainer === 'object') {
     for (const [key, val] of Object.entries(cellsContainer as Record<string, unknown>)) {
-      const idx = Number.parseInt(key, 10);
-      if (!Number.isFinite(idx)) continue;
+      if (!/^\d+$/.test(key)) continue;
+      const idx = Number(key);
+      if (!Number.isSafeInteger(idx)) continue;
       const v = readNumberAt(val, 'voltage');
       if (v == null) continue;
       out.push({ index: idx, voltage: v });
