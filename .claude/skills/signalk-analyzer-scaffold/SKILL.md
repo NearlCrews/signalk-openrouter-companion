@@ -338,7 +338,7 @@ If the analyzer needs a brand-new event source (similar to `EngineDetector` or `
 
 After all patches are in place, run from the repo root:
 
-```
+```sh
 npm run verify
 ```
 
@@ -346,7 +346,7 @@ It must pass before you push; the pre-push hook runs the same command. It covers
 
 Confirm the new analyzer is exposed in the served schema:
 
-```
+```sh
 curl -s -H "Authorization: Bearer $TOKEN" http://localhost:3000/skServer/plugins \
   | jq '.[] | select(.id == "signalk-openrouter-companion") | .schema.properties.analyzers.properties'
 ```

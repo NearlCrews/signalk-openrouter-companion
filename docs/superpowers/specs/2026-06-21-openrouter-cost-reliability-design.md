@@ -65,7 +65,7 @@ weakness in the code review that preceded this design.
 The change is a vertical slice through the existing request-to-status path. No
 new modules; every touched file already exists.
 
-```
+```text
 openrouter.ts (request body + result parsing)
       |
       v
@@ -115,9 +115,11 @@ In `attempt()`, the request body changes:
    > simply parses the usage block from every response.
 2. **Prompt caching.** When the active model slug starts with `anthropic/`, send
    the system message in content-array form with a cache breakpoint:
+
    ```ts
    { role: 'system', content: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] }
    ```
+
    For non-Anthropic models the system message stays the plain-string form
    (their caching is automatic). Below Anthropic's minimum-token threshold the
    breakpoint is a silent no-op, not a regression.

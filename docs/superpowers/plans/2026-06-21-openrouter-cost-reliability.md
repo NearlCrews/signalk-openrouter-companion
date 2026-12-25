@@ -58,10 +58,12 @@ Phases are natural review checkpoints: **P1** result parsing, **P2** daily accou
 ### Task 1: Parse cost and cached tokens into `CompleteResult`
 
 **Files:**
+
 - Modify: `src/core/openrouter.ts` (the `CompleteResult` interface ~19-23, `ApiResponse` ~36-40, the 200-branch result build ~129-141)
 - Test: `tests/openrouter.test.ts`
 
 **Interfaces:**
+
 - Produces: `CompleteResult.usage` becomes `{ promptTokens: number; completionTokens: number; totalTokens: number; cachedTokens: number; cost: number }`. Later tasks (budget, router, publisher) consume `usage.totalTokens` and `usage.cost`.
 
 - [ ] **Step 1: Write the failing test**
@@ -198,10 +200,12 @@ git commit -m "feat(openrouter): parse cost and cached-token usage from response
 ### Task 2: Daily token/cost totals in `BudgetTracker`
 
 **Files:**
+
 - Modify: `src/core/budget.ts` (`PersistedState` ~13-16, `load` validation ~36-45, add methods)
 - Test: `tests/budget.test.ts`
 
 **Interfaces:**
+
 - Consumes: nothing new.
 - Produces: `recordUsage(usage: { totalTokens: number; cost: number }): Promise<void>`, `tokensToday(): number`, `costToday(): number`. `PersistedState` gains optional `tokensToday?`, `costToday?`.
 
@@ -355,10 +359,12 @@ git commit -m "feat(budget): track daily token and cost totals"
 ### Task 3: Router records usage on success
 
 **Files:**
+
 - Modify: `src/core/triggerRouter.ts` (`runOne` ~82-95)
 - Test: `tests/triggerRouter.test.ts`
 
 **Interfaces:**
+
 - Consumes: `BudgetTracker.recordUsage` (Task 2); `CompleteResult` (Task 1).
 - Produces: the router now captures `result` and calls `recordUsage`. Run-meta plumbing to publish is added in Task 7; this task only records the daily totals.
 
@@ -462,10 +468,12 @@ git commit -m "feat(router): record daily token/cost usage after a successful ca
 ### Task 4: Surface `tokensToday`/`costToday` in `/api/status`
 
 **Files:**
+
 - Modify: `src/core/api.ts` (`StatusResponse` ~59-65, `buildStatus` ~86-91)
 - Test: `tests/api.test.ts`
 
 **Interfaces:**
+
 - Consumes: `BudgetTracker.tokensToday`/`costToday` (Task 2).
 - Produces: `StatusResponse.openrouter` carries `tokensToday: number` and `costToday: number`.
 
@@ -540,10 +548,12 @@ git commit -m "feat(api): surface daily tokens and cost in /api/status"
 ### Task 5: Show tokens and cost in the panel status block
 
 **Files:**
+
 - Modify: `src/configpanel/types.ts` (`PanelStatus.openrouter` ~40-45)
 - Modify: `src/configpanel/components/StatusBlock.tsx` (stats grid ~73-79)
 
 **Interfaces:**
+
 - Consumes: `PanelStatus.openrouter.tokensToday`/`costToday`.
 - Produces: two new stat cards; no new fetch (rides the existing `/api/status` poll).
 
@@ -603,11 +613,13 @@ git commit -m "feat(panel): show daily tokens and estimated cost in the status b
 ### Task 6: Add usage fields to the report log entry
 
 **Files:**
+
 - Modify: `src/core/publisher.ts` (`JsonlEntry` ~92-102, `PublishMeta` ~85-88, `publishOnPath` ~147-166, `publishReport` ~174-185, `buildEntry` ~221-237)
 - Modify: `src/analyzers/Analyzer.ts` (export `PublishRunMeta`; `publishOutput` signature ~85)
 - Test: `tests/publisher.test.ts`
 
 **Interfaces:**
+
 - Consumes: `CompleteResult['usage']` (Task 1).
 - Produces:
   - `export interface PublishRunMeta { model: string; usage: { totalTokens: number; cachedTokens: number; cost: number } }` (in `Analyzer.ts`).
@@ -766,12 +778,14 @@ git commit -m "feat(publisher): record model and token/cost usage on report log 
 ### Task 7: Thread run-meta from the router through both `publishOutput` overrides
 
 **Files:**
+
 - Modify: `src/core/triggerRouter.ts` (`runOne` publish block from Task 3)
 - Modify: `src/analyzers/alerts.ts` (`publishOutput` ~125 and its `publishOnPath` call)
 - Modify: `src/analyzers/forecast.ts` (`publishOutput` ~271 and its `publishOnPath` call)
 - Test: `tests/triggerRouter.test.ts`, `tests/alerts.test.ts`, `tests/forecast.test.ts`
 
 **Interfaces:**
+
 - Consumes: `PublishRunMeta` (Task 6); `CompleteResult` (Task 1).
 - Produces: the router builds `run = { model: result.model, usage: { totalTokens, cachedTokens, cost } }` and passes it to both publish paths. `alerts` and `forecast` forward it into their `publishOnPath` meta.
 
@@ -892,10 +906,12 @@ git commit -m "feat(router): thread model/usage run-meta through all publish pat
 ### Task 8: Show model/tokens/cost in the panel reports drawer
 
 **Files:**
+
 - Modify: `src/configpanel/types.ts` (`ReportEntry` ~57-64)
 - Modify: `src/configpanel/components/AnalyzerRow.tsx` (report-row render ~243-247)
 
 **Interfaces:**
+
 - Consumes: `ReportEntry.model`/`totalTokens`/`costUsd`.
 - Produces: a per-report metadata line showing model and cost when present.
 
@@ -952,10 +968,12 @@ git commit -m "feat(panel): show model and cost per report in the reports drawer
 ### Task 9: Config shape for fallback models and provider routing
 
 **Files:**
+
 - Modify: `src/types.ts` (`PluginOptions.openrouter` ~60-66, `DEFAULT_OPTIONS.openrouter` ~135-141, `validateOptions` ~316-323)
 - Test: `tests/schema.test.ts` (the existing `mergeWithDefaults` block; `validateOptions` is NOT exported, so test through the public merge path)
 
 **Interfaces:**
+
 - Produces: `PluginOptions.openrouter` gains
   `fallbackModels?: string[]` and
   `provider?: { sort?: 'price' | 'throughput' | 'latency'; maxPrice?: { prompt?: number; completion?: number; request?: number }; allowFallbacks?: boolean; dataCollection?: 'allow' | 'deny'; zdr?: boolean }`.
@@ -1026,10 +1044,12 @@ git commit -m "feat(config): add openrouter fallbackModels and provider routing 
 ### Task 10: Request-body caching, fallback, and provider object in the client
 
 **Files:**
+
 - Modify: `src/core/openrouter.ts` (`OpenRouterCfg` ~3-11, the request `body` ~100-107, add private builders)
 - Test: `tests/openrouter.test.ts`
 
 **Interfaces:**
+
 - Consumes: nothing new.
 - Produces: `OpenRouterCfg` gains `fallbackModels?: string[]` and `provider?` (same shape as Task 9's `PluginOptions.openrouter.provider`). Request body now conditionally sends `cache_control`, `models`, and `provider`.
 
@@ -1204,6 +1224,7 @@ git commit -m "feat(openrouter): prompt caching, model fallback, and provider ro
 ### Task 10b: Treat a routing-503 as terminal, not transient
 
 **Files:**
+
 - Modify: `src/core/openrouter.ts` (`attempt` error branch ~144-154)
 - Test: `tests/openrouter.test.ts`
 
@@ -1265,10 +1286,12 @@ git commit -m "fix(openrouter): treat a routing 503 as terminal rather than retr
 ### Task 11: Wire the new config into the client construction
 
 **Files:**
+
 - Modify: `src/index.ts` (`new OpenRouterClient({...})` ~234-241)
 - Test: covered by `tests/plugin.test.ts` / `tests/integration.test.ts` if they assert client config; otherwise type-check + build is the gate.
 
 **Interfaces:**
+
 - Consumes: `cfg.openrouter.fallbackModels`/`provider` (Task 9); `OpenRouterCfg` (Task 10).
 
 - [ ] **Step 1: Implement**
@@ -1310,10 +1333,12 @@ git commit -m "feat(plugin): pass fallbackModels and provider config to the Open
 ### Task 12: JSON-schema fields for the new JSON-only knobs
 
 **Files:**
+
 - Modify: `src/schema.ts` (openrouter `properties` ~290-297; `ui:order` ~580-581)
 - Test: `tests/schema.test.ts`
 
 **Interfaces:**
+
 - Produces: JSON Schema metadata exposes `fallbackModels` (array of strings) and a `provider` object (`sort` enum, `maxPrice` object, `allowFallbacks` boolean, `dataCollection` enum, `zdr` boolean) under `openrouter`.
 
 - [ ] **Step 1: Write the failing test**
@@ -1415,10 +1440,12 @@ git commit -m "feat(schema): expose fallbackModels and provider routing in the c
 ### Task 13: Privacy control in the panel OpenRouter section
 
 **Files:**
+
 - Modify: `src/configpanel/types.ts` (`PanelConfig.openrouter` ~22)
 - Modify: `src/configpanel/components/OpenRouterSection.tsx` (after the max-calls field ~99)
 
 **Interfaces:**
+
 - Consumes: `PanelConfig.openrouter.provider.dataCollection`.
 - Produces: a segmented Allow/Deny (or select) control that writes `cfg.openrouter.provider.dataCollection`.
 
@@ -1492,6 +1519,7 @@ git commit -m "feat(panel): add provider data-collection privacy control"
 ### Task 14: Document the new JSON-only settings
 
 **Files:**
+
 - Modify: `README.md` (the advanced-settings paragraph ~145-148)
 
 **Interfaces:** none.

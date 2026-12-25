@@ -3,6 +3,8 @@ description: On request only. Run three read-only Signal K lenses (semantics, an
 argument-hint: <task, e.g. "two designs for a fuel consumption analyzer" or "why alerts double-publish after a restart">
 ---
 
+# Signal K review team
+
 Use this command only when the owner asks for a team, and only for multi-hypothesis debugging or for weighing competing designs. Routine review is one `/code-review` pass on the diff, not a team, and ordinary work stays solo.
 
 **Task:** $ARGUMENTS
