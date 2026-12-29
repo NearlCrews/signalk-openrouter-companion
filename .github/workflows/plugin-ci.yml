@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   validate:
-    uses: SignalK/signalk-server/.github/workflows/plugin-ci.yml@40e02eadf761d77fa20ae4df453c20ed80e6941e # master 2026-12-05
+    uses: SignalK/signalk-server/.github/workflows/plugin-ci.yml@999870a003db595db07aa7b7cc76466c22b6b7be # master 2026-12-05
     # ci.yml already checks formatting and coverage once, and its Signal K Admin
     # job installs the packed tarball into real servers and mounts the panel,
     # so the reusable format, coverage, and integration lanes stay off.
