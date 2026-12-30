@@ -11,9 +11,9 @@ import {
   TextInput,
 } from 'signalk-nearlcrews-ui';
 import { SecretInput } from 'signalk-nearlcrews-ui/forms';
-import { HISTORY_SOURCES, type HistorySource } from '../../historyConfig.js';
-import type { HistoryTestResult, PanelConfig } from '../types.js';
-import { HISTORY_SOURCE_LABELS, historyValidity, urlError } from '../utils.js';
+import { HISTORY_SOURCE_LABELS, HISTORY_SOURCES, type HistorySource } from '../../historyConfig.js';
+import type { PanelConfig, TestResult } from '../types.js';
+import { historyValidity, urlError } from '../utils.js';
 
 type HistoryConfig = NonNullable<PanelConfig['history']>;
 
@@ -22,7 +22,7 @@ interface Props {
   // memoized section's props unchanged.
   history: PanelConfig['history'];
   setHistory: (history: HistoryConfig) => void;
-  testResult: HistoryTestResult | null;
+  testResult: TestResult | null;
   onTest: () => void;
   testing: boolean;
   urlRef: RefObject<HTMLInputElement | null>;
@@ -52,17 +52,16 @@ export const HistorySection = memo(function HistorySection({
     setHistory({ ...history, influxdb: { ...influxdb, ...patch } });
   const validity = historyValidity(saved);
   const { source, noUrl, invalidUrl, missingDatabase } = validity;
-  const testText = testResult
-    ? testResult.ok
-      ? `Reachable at ${testResult.url}`
-      : testResult.text
-    : '';
 
   return (
     <Stack gap={3}>
       <LabeledField
         label="History provider"
-        description="Aging and drift require history; forecast uses it as a baseline."
+        description={
+          source === 'signalk'
+            ? 'Uses the default history provider on this Signal K server. It must already be recording the paths you need.'
+            : 'Aging and drift require history. Forecast uses it as a baseline.'
+        }
         layout="inline"
       >
         <Select
@@ -192,7 +191,7 @@ export const HistorySection = memo(function HistorySection({
           </Button>
           {testResult ? (
             <StatusIndicator tone={testResult.ok ? 'success' : 'danger'}>
-              {testText}
+              {testResult.text}
             </StatusIndicator>
           ) : null}
         </Cluster>

@@ -112,14 +112,20 @@ describe('schema', () => {
   it('reveals only the selected history provider settings', () => {
     const s = buildSchema();
     const history = s.properties.history as {
-      properties: { source: { enum: string[] } };
+      properties: { source: { enum: string[]; enumNames: string[] } };
       dependencies: {
         source: {
           oneOf: Array<{ properties: Record<string, Record<string, unknown>> }>;
         };
       };
     };
-    expect(history.properties.source.enum).toEqual(['none', 'questdb', 'influxdb']);
+    expect(history.properties.source.enum).toEqual(['none', 'signalk', 'questdb', 'influxdb']);
+    expect(history.properties.source.enumNames).toEqual([
+      'Disabled',
+      'Signal K server',
+      'QuestDB',
+      'InfluxDB',
+    ]);
     const branchFor = (source: string) => {
       const branch = history.dependencies.source.oneOf.find(
         (candidate) => (candidate.properties.source as { const?: string }).const === source,
@@ -129,6 +135,7 @@ describe('schema', () => {
     };
     expect(branchFor('none').questdb).toBeUndefined();
     expect(branchFor('none').influxdb).toBeUndefined();
+    expect(branchFor('signalk')).toEqual({ source: { const: 'signalk' } });
     const questdb = branchFor('questdb').questdb as {
       required: string[];
       properties: Record<string, unknown>;
@@ -468,6 +475,15 @@ describe('mergeWithDefaults', () => {
     } as never);
     expect(enabledLegacy.history.source).toBe('questdb');
     expect(enabledLegacy.history.questdb.url).toBe('http://legacy:9000');
+  });
+
+  it('honors the native provider with no database settings and preserves the legacy URL', () => {
+    const result = mergeWithDefaults({
+      history: { source: 'signalk' },
+      questdb: { enabled: false, url: 'http://legacy:9000' },
+    });
+    expect(result.history.source).toBe('signalk');
+    expect(result.history.questdb.url).toBe('http://legacy:9000');
   });
 
   it('normalizes malformed history settings from hand-edited JSON', () => {

@@ -3,8 +3,16 @@
 // base URL may be. Dependency-free, like callBudget.ts, so the panel imports
 // it without pulling Node code into the browser bundle.
 
-export const HISTORY_SOURCES = ['none', 'questdb', 'influxdb'] as const;
+export const HISTORY_SOURCES = ['none', 'signalk', 'questdb', 'influxdb'] as const;
 export type HistorySource = (typeof HISTORY_SOURCES)[number];
+
+// Keep the schema, panel selector and status tile in agreement.
+export const HISTORY_SOURCE_LABELS: Record<HistorySource, string> = {
+  none: 'Disabled',
+  signalk: 'Signal K server',
+  questdb: 'QuestDB',
+  influxdb: 'InfluxDB',
+};
 
 export function isHistorySource(v: unknown): v is HistorySource {
   return (HISTORY_SOURCES as readonly unknown[]).includes(v);

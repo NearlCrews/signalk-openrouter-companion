@@ -82,11 +82,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/signalk-host"
           cd "$RUNNER_TEMP/signalk-host"
           npm init --yes
-          npm install "signalk-server@${SIGNALK_SERVER_VERSION}"
+          npm install --save-exact "signalk-server@${SIGNALK_SERVER_VERSION}"
           npm install "$GITHUB_WORKSPACE"/artifacts/*.tgz --ignore-scripts
           node "$GITHUB_WORKSPACE/scripts/link-signalk-admin.mjs" "$RUNNER_TEMP/signalk-host"
-          mkdir -p plugin-config-data
-          echo '{"enabled":true,"configuration":{}}' > plugin-config-data/signalk-openrouter-companion.json
+          node "$GITHUB_WORKSPACE/fixtures/history/install.mjs" "$RUNNER_TEMP/signalk-host"
       - name: Mount the production panel in Signal K Admin
         env:
           PORT: 3000

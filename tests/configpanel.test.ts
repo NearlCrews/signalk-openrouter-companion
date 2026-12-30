@@ -77,6 +77,15 @@ describe('historyValidity', () => {
     });
   });
 
+  it('ignores missing or invalid database settings for Signal K history', () => {
+    expect(historyValidity({ source: 'signalk', questdb: { url: 'invalid' } })).toEqual({
+      source: 'signalk',
+      noUrl: false,
+      invalidUrl: false,
+      missingDatabase: false,
+    });
+  });
+
   it('separates an empty URL from an unusable one', () => {
     expect(historyValidity({ source: 'questdb', questdb: { url: '   ' } })).toMatchObject({
       noUrl: true,

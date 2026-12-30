@@ -1,10 +1,10 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { readPackageJson, repositoryDir } from './repository.mjs';
+import { backendExternals, readPackageJson, repositoryDir } from './repository.mjs';
 
 /**
  * The configuration panel is a Module Federation remote whose dependency tree
- * is bundled into public/*.mjs, and the backend bundle inlines every runtime
+ * is bundled into public/*.mjs, and the backend bundle inlines each non-external runtime
  * dependency into dist/index.js, so the published package redistributes both.
  * MIT requires the copyright and permission notice to travel with a copy, and
  * Apache-2.0 section 4(a) requires giving recipients the license. Terser only
@@ -66,7 +66,9 @@ function bundledPanelPackages() {
 
 /** esbuild inlines every non-external runtime dependency into dist/index.js. */
 function bundledBackendPackages() {
-  return new Set(Object.keys(packageJson.dependencies ?? {}));
+  return new Set(
+    Object.keys(packageJson.dependencies ?? {}).filter((name) => !backendExternals.includes(name)),
+  );
 }
 
 function licenseTextFor(name) {
@@ -111,7 +113,7 @@ function render(names) {
     [
       'The configuration panel is a Module Federation remote, so the packages below',
       'are bundled into `public/*.mjs` and redistributed with this plugin, and the',
-      'backend bundle `dist/index.js` inlines its runtime dependencies the same way.',
+      'backend bundle `dist/index.js` inlines its bundled dependencies the same way.',
       'Their licenses follow.',
     ].join('\n'),
     [
@@ -148,7 +150,7 @@ if (checkOnly) {
       throw new Error(`${name} now declares ${declared}; run npm run licenses.`);
     }
   }
-  // Every runtime dependency reaches dist/index.js, so a new one must appear
+  // Every bundled runtime dependency reaches dist/index.js and must appear
   // here even when the panel tree is unchanged.
   for (const name of bundledBackendPackages()) {
     if (!listed.includes(name)) {

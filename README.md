@@ -16,16 +16,15 @@ reports on engine performance, batteries, sensors, and weather in
 > Treat reports as advisory. Keep independent engine monitoring and a hardware
 > or battery management system alarm.
 
-## What's new in 0.8.3
+## What's new in 0.9.0
 
-- **Receive alerts offline.** Battery threshold crossings and recoveries
-  appear immediately, even without internet access or remaining calls.
-- **Preview requests.** Inspect the data and provider rules for a report
-  before allowing cloud calls.
-- **Keep active warnings.** A failed report no longer clears a warning.
-  Long requests prioritize engine alerts and flag omitted data.
+- Choose **Signal K server** to use your server's default history provider
+  for battery aging, engine drift, and weather baselines. No database URL or
+  credentials are needed in Companion.
+- Use **Test connection** to check the provider before saving. If the provider
+  restarts, Companion reconnects automatically.
 
-[Release notes for 0.8.3](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/CHANGELOG.md#v083) · [Full changelog](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/CHANGELOG.md)
+[Release notes for 0.9.0](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/CHANGELOG.md#v090) · [Full changelog](https://github.com/NearlCrews/signalk-openrouter-companion/blob/main/CHANGELOG.md)
 
 ## Features
 
@@ -47,7 +46,7 @@ reports on engine performance, batteries, sensors, and weather in
   within the 2.x series, and Node.js 22.18+.
 - Chromium or Edge 124+, Firefox 146+, or Safari 17.5+ for the panel.
 - An OpenRouter API key for cloud reports. Battery aging and engine drift
-  reports also require QuestDB or InfluxDB history.
+  reports also require recorded history from Signal K, QuestDB, or InfluxDB.
 
 ## Installation
 

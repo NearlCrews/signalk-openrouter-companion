@@ -59,14 +59,6 @@ export function isPromptOverride(value: string, promptDefault: string | undefine
 // must not drift.
 export const MODELS_ERROR = 'Could not load the model list. Type a model slug manually, or retry.';
 
-// What the panel calls each history provider: the provider dropdown and the
-// status tile both name them, so the two cannot spell a provider differently.
-export const HISTORY_SOURCE_LABELS: Record<HistorySource, string> = {
-  none: 'Disabled',
-  questdb: 'QuestDB',
-  influxdb: 'InfluxDB',
-};
-
 // A US dollar amount the way the panel shows OpenRouter spend: four decimals,
 // because a single call usually costs a fraction of a cent.
 export function formatUsd(amount: number): string {
@@ -91,12 +83,15 @@ export interface HistoryValidity {
 // can never disagree about which value is wrong or which message to show.
 export function historyValidity(history: PanelConfig['history']): HistoryValidity {
   const source = history?.source ?? 'questdb';
-  const url = source === 'influxdb' ? history?.influxdb?.url : history?.questdb?.url;
-  const noUrl = source !== 'none' && !url?.trim();
+  if (source === 'none' || source === 'signalk') {
+    return { source, noUrl: false, invalidUrl: false, missingDatabase: false };
+  }
+  const url = history?.[source]?.url;
+  const noUrl = !url?.trim();
   return {
     source,
     noUrl,
-    invalidUrl: source !== 'none' && !noUrl && !isHttpUrl(url),
+    invalidUrl: !noUrl && !isHttpUrl(url),
     missingDatabase: source === 'influxdb' && !history?.influxdb?.database?.trim(),
   };
 }

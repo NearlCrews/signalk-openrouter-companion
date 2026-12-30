@@ -185,6 +185,44 @@ test('loads the production remote and completes the save flow', async ({ page })
   await expect(saveLine).toContainText('Plugin restarted');
 });
 
+test('tests and saves Signal K history without sending database settings', async ({ page }) => {
+  await page.getByRole('button', { name: 'Add API key' }).click();
+  await page.getByRole('textbox', { name: 'API key', exact: true }).fill('fixture-key');
+  await page.getByRole('button', { name: 'History source' }).click();
+  const provider = page.getByRole('combobox', { name: 'History provider' });
+  await provider.selectOption('influxdb');
+  const token = page.getByLabel('Password or API token', { exact: true });
+  await token.fill('fixture-token');
+  await provider.selectOption({ label: 'Signal K server' });
+  await expect(token).toBeHidden();
+  await expect(
+    page.getByRole('textbox', { name: /InfluxDB URL|QuestDB REST URL|Database/ }),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Test connection' }).click();
+  const result = page.getByText('Signal K history provider available', { exact: true });
+  await expect(result).toBeVisible();
+  await expect(politeAnnouncer(page)).toContainText('Signal K history provider available');
+  await provider.selectOption('influxdb');
+  await expect(result).toBeHidden();
+  await expect(token).toHaveValue('fixture-token');
+  await provider.selectOption('signalk');
+  await saveButton(page).click();
+  await expect(page.locator('body')).toHaveAttribute(
+    'data-saved-configuration',
+    /"source":"signalk"/,
+  );
+});
+
+test('explains when the Signal K history provider is unavailable', async ({ page }) => {
+  await page.goto('/?history-unavailable');
+  await page.getByRole('button', { name: 'History source' }).click();
+  await page.getByRole('combobox', { name: 'History provider' }).selectOption('signalk');
+  await page.getByRole('button', { name: 'Test connection' }).click();
+  await expect(
+    page.getByText('No Signal K history provider available', { exact: true }),
+  ).toBeVisible();
+});
+
 test('configures and tests InfluxDB history without exposing credentials', async ({ page }) => {
   await page.getByRole('button', { name: 'Add API key' }).click();
   await page.getByRole('textbox', { name: 'API key', exact: true }).fill('fixture-key');

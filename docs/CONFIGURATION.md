@@ -9,7 +9,7 @@ Detailed configuration reference for OpenRouter Companion. For installation and 
 | OpenRouter API key | Required for cloud reports. | n/a |
 | Model | OpenRouter model slug. | `anthropic/claude-haiku-5.5` |
 | Maximum calls per day | Hard cap on analyzer calls per UTC day (1 to 1000). The Test button is rate-limited separately. | 20 |
-| History source | Disabled, QuestDB, or InfluxDB (1.x or 2.x) for trend analyzers. | QuestDB, `http://localhost:9000` |
+| History source | Disabled, Signal K server, QuestDB, or InfluxDB (1.x or 2.x) for trend analyzers. | QuestDB, `http://localhost:9000` |
 | Analyzers | Enable or disable each of the seven analyzers independently. | six on, `forecast` opt-in |
 
 ## Analyzers
@@ -48,7 +48,20 @@ System and user text together have a 32 KiB limit in UTF-8. System prompts over 
 
 ## History backends
 
-The `aging` and `drift` analyzers require historical telemetry, `forecast` uses it as an optional baseline, and the other four analyzers run without any history backend. Select **Disabled**, **QuestDB**, or **InfluxDB** in the configuration panel.
+The `aging` and `drift` analyzers require historical telemetry, `forecast` uses it as an optional baseline, and the other four analyzers run without any history backend. Select **Disabled**, **Signal K server**, **QuestDB**, or **InfluxDB** in the configuration panel.
+
+### Signal K server
+
+Use this option if the server already records the paths you need through a History API provider.
+
+1. In Signal K Admin, check which history provider is the default and which paths it records for this vessel.
+2. In Companion, open **History source** and select **Signal K server**. Leave the database connection details with the server's provider.
+3. Choose **Test connection** and save. The test checks that the provider answers a path query. It can pass with no recordings.
+4. Preview an analyzer to check the readings available for its time window. A preview works in Local mode without calling OpenRouter.
+
+This setting (`history.source` set to `signalk`) reads existing recordings. It does not start a recorder or copy older data. For accurate sample counts and engine comparisons, use a provider that returns original observations with their timestamps when queried without a resolution. Drift pairs each engine speed with the most recent fuel rate and speed over ground at or before that time, each at most five seconds old. Drift skips a window if the provider reports that it grouped readings into intervals or returned multiple series for a path. Companion cannot detect a provider that silently groups or truncates readings.
+
+Companion checks the provider every minute. While it is unavailable, Aging and Drift skip their reports and Forecast can still use the rolling buffer. Recovery is automatic. To switch back to a direct database connection, select the previous provider and save.
 
 ### QuestDB
 

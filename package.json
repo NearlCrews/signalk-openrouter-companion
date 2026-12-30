@@ -1,6 +1,6 @@
 {
   "name": "signalk-openrouter-companion",
-  "version": "0.8.3",
+  "version": "0.9.0",
   "description": "OpenRouter-powered LLM analyzers for Signal K: plain-prose engine, battery, and weather reports. Local battery alerts work without a key.",
   "main": "dist/index.js",
   "exports": {
@@ -90,6 +90,7 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dependencies": {
+    "@js-temporal/polyfill": "^0.5.1",
     "croner": "^11.2.1"
   },
   "devDependencies": {

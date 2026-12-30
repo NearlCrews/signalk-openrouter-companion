@@ -321,7 +321,10 @@ interface ApiRoute {
   bodyProperties?: Readonly<Record<string, object>>;
   // The failure statuses the handler answers with.
   failures?: ReadonlyArray<FailureStatus>;
-  handler: (getRuntime: () => PluginRuntime | null) => RouteHandler;
+  handler: (
+    getRuntime: () => PluginRuntime | null,
+    serverHistory?: Pick<HistoryProvider, 'probe'>,
+  ) => RouteHandler;
 }
 
 const ID_PATH_PARAM = {
@@ -535,6 +538,23 @@ const API_ROUTES: ReadonlyArray<ApiRoute> = [
   },
   {
     method: 'post',
+    path: '/api/signalk/test',
+    summary: 'Check the default Signal K history provider for this vessel.',
+    failures: [502],
+    // A first-time user can test before saving any settings or starting the runtime.
+    handler: (getRuntime, serverHistory) => async (_req, res) => {
+      const reachable = await serverHistory?.probe(getRuntime()?.signal).catch(() => false);
+      if (reachable) sendOk(res);
+      else
+        sendErr(
+          res,
+          502,
+          'Signal K history unavailable. Check the default history provider in Signal K Admin.',
+        );
+    },
+  },
+  {
+    method: 'post',
     path: '/api/questdb/test',
     summary: 'Probe a QuestDB URL for reachability.',
     bodyProperties: { url: { type: 'string' } },
@@ -728,8 +748,9 @@ export function getOpenApi(): object {
 export function registerApiRoutes(
   router: RouterLike,
   getRuntime: () => PluginRuntime | null,
+  serverHistory?: Pick<HistoryProvider, 'probe'>,
 ): void {
   for (const { method, path, handler } of API_ROUTES) {
-    router[method](path, handler(getRuntime));
+    router[method](path, handler(getRuntime, serverHistory));
   }
 }

@@ -1,4 +1,6 @@
-import { chromium } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
+import { id as fixtureId } from '../fixtures/history/provider.mjs';
+import { PLUGIN_HTTP_PREFIX, PLUGIN_ID } from '../src/core/paths.ts';
 import { readPackageJson } from './repository.mjs';
 
 // Checks the packed plugin inside a real, unsecured Signal K server: the server
@@ -12,13 +14,14 @@ if (!process.env.SIGNALK_URL) {
   throw new Error('Set SIGNALK_URL to the disposable Signal K server under test.');
 }
 const baseUrl = new URL(process.env.SIGNALK_URL);
-const remotePath = `/${packageJson.name}/remoteEntry.js`;
+const remotePath = `/${PLUGIN_ID}/remoteEntry.js`;
 const expectedUiVersion = packageJson.devDependencies['signalk-nearlcrews-ui'];
 const REQUEST_TIMEOUT_MS = 10_000;
 const MOUNT_TIMEOUT_MS = 30_000;
 
-async function fetchOk(path, description) {
+async function fetchOk(path, description, method = 'GET') {
   const response = await fetch(new URL(path, baseUrl), {
+    method,
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (!response.ok) {
@@ -43,6 +46,36 @@ for (const keyword of ['signalk-node-server-plugin', 'signalk-plugin-configurato
   }
 }
 
+if (!plugins.some((plugin) => plugin.packageName === fixtureId && plugin.data?.enabled)) {
+  throw new Error('Install fixtures/history/install.mjs in the disposable host before startup.');
+}
+
+// A provider can finish loading after Companion. Allow one recovery scan.
+const api = `${PLUGIN_HTTP_PREFIX}/api`;
+await expect
+  .poll(
+    async () => {
+      const response = await fetch(new URL(`${api}/status`, baseUrl), {
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      if (response.status === 503) return null;
+      return (await response.json()).history;
+    },
+    { timeout: 75_000 },
+  )
+  .toMatchObject({ source: 'signalk', reachable: true });
+
+const probe = await fetchOk(`${api}/signalk/test`, 'Native history probe', 'POST');
+expect(await probe.json()).toMatchObject({ ok: true });
+await fetchOk(`/plugins/${fixtureId}/seed`, 'Live battery observation', 'POST');
+const preview = await fetchOk(`${api}/analyzers/aging/preview`, 'Aging preview', 'POST');
+const request = await preview.json();
+const user = request.body?.messages.find(({ role }) => role === 'user');
+expect(user?.content).toContain('Bank: fixture');
+expect(user.content).toContain('30d window:\n  - capacity samples: 2');
+expect(user.content).toContain('90d window:\n  - capacity samples: 3');
+expect(user.content).toContain('capacity loss per 100 cycles (%): 5\n');
+
 const remoteSource = await (await fetchOk(remotePath, 'The installed configuration remote')).text();
 if (!remoteSource.includes('export')) {
   throw new Error('The installed configuration remote is not an ESM container.');
@@ -56,10 +89,7 @@ try {
     if (new URL(response.url()).pathname === remotePath) remoteStatus = response.status();
   });
 
-  const pluginPage = new URL(
-    `/admin/#/serverConfiguration/plugins/${encodeURIComponent(packageJson.name)}`,
-    baseUrl,
-  );
+  const pluginPage = new URL(`/admin/#/serverConfiguration/plugins/${PLUGIN_ID}`, baseUrl);
   await page.goto(pluginPage.href, { waitUntil: 'domcontentloaded', timeout: MOUNT_TIMEOUT_MS });
   // The panel's own React tree, rendered through the host's React share.
   await page
@@ -88,5 +118,5 @@ try {
 }
 
 console.log(
-  `Signal K at ${baseUrl.origin} enabled ${packageJson.name} and Admin mounted its production panel.`,
+  `Signal K at ${baseUrl.origin} enabled ${packageJson.name} with native history and Admin mounted its production panel.`,
 );

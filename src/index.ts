@@ -27,6 +27,7 @@ import { OpenRouterClient } from './core/openrouter.js';
 import { enginePaths, PLUGIN_ID, pluginPutPath } from './core/paths.js';
 import { ReportPublisher } from './core/publisher.js';
 import { QuestDBClient } from './core/questdb.js';
+import { SignalKHistoryProvider } from './core/signalkHistory.js';
 import { deltaTimestampMs } from './core/skNode.js';
 import { BATTERY_EVENT_KINDS } from './core/triggerContext.js';
 import { REPLAYABLE_TRIGGER_KINDS, type RunOutcome, TriggerRouter } from './core/triggerRouter.js';
@@ -76,6 +77,23 @@ const ONLY_DOTS = /^\.+$/;
 // init from growing the list without end.
 const MAX_PENDING_STARTUP_EVENTS = 32;
 
+function createHistoryProvider(
+  history: PluginOptions['history'],
+  serverHistory: SignalKHistoryProvider,
+  selfContext?: string,
+): HistoryProvider | null {
+  switch (history.source) {
+    case 'signalk':
+      return serverHistory;
+    case 'questdb':
+      return new QuestDBClient({ url: history.questdb.url });
+    case 'influxdb':
+      return new InfluxDBClient({ ...history.influxdb, selfContext });
+    case 'none':
+      return null;
+  }
+}
+
 export default function createPlugin(app: PluginApp): {
   id: string;
   name: string;
@@ -95,6 +113,7 @@ export default function createPlugin(app: PluginApp): {
   const logger = new Logger(app);
   const unsubs: Array<() => void> = [];
   const intervalHandles: NodeJS.Timeout[] = [];
+  const serverHistory = new SignalKHistoryProvider(app);
   let lifecycleController: AbortController | null = null;
   let scheduler: CronScheduler | null = null;
   // Snapshot of live runtime objects exposed via registerWithRouter routes.
@@ -233,15 +252,7 @@ export default function createPlugin(app: PluginApp): {
           fallbackModels: cfg.openrouter.fallbackModels,
           provider: cfg.openrouter.provider,
         });
-        const historyCandidate: HistoryProvider | null =
-          cfg.history.source === 'questdb'
-            ? new QuestDBClient({ url: cfg.history.questdb.url })
-            : cfg.history.source === 'influxdb'
-              ? new InfluxDBClient({
-                  ...cfg.history.influxdb,
-                  selfContext: app.selfContext,
-                })
-              : null;
+        const historyCandidate = createHistoryProvider(cfg.history, serverHistory, app.selfContext);
         // True while any probe of the history source is outstanding, the
         // initial one included, so the periodic recovery probe never runs a
         // second one alongside it.
@@ -595,27 +606,27 @@ export default function createPlugin(app: PluginApp): {
             if (scan(app.streambundle.getAvailablePaths())) {
               router?.noteDiscovery();
             }
-            // History recovery: a source that is down at start (or starts after
-            // this plugin) must not leave trend analyzers disabled forever.
+            // A server provider can register or disappear while we are running.
+            // Keep probing it after startup. Direct databases only retry on failure.
             if (
               historyCandidate &&
               router &&
-              runtime &&
-              !runtime.historyLive &&
+              runtime?.historyProbed &&
+              (!runtime.historyLive || historyCandidate === serverHistory) &&
               !historyProbeInFlight
             ) {
               const live = runtime;
-              const routerForRecovery = router;
+              const currentRouter = router;
               void probeHistory(historyCandidate).then((ok) => {
                 if (
-                  ok &&
                   !lifecycle.signal.aborted &&
                   runtime === live &&
-                  activeRouter === routerForRecovery
+                  activeRouter === currentRouter &&
+                  ok !== (live.historyLive !== null)
                 ) {
-                  routerForRecovery.setHistory(historyCandidate);
-                  live.historyLive = historyCandidate;
-                  logger.debug('History source recovered; trend analyzers re-enabled');
+                  live.historyLive = ok ? historyCandidate : null;
+                  currentRouter.setHistory(live.historyLive);
+                  logger.debug(ok ? 'History source recovered' : HISTORY_UNREACHABLE_MESSAGE);
                 }
               });
             }
@@ -658,7 +669,7 @@ export default function createPlugin(app: PluginApp): {
     // declares no such permission. Reaching for app.securityStrategy here
     // would add nothing and is a server internal plugin CI flags.
     registerWithRouter: (router: RouterLike) => {
-      registerApiRoutes(router, () => runtime);
+      registerApiRoutes(router, () => runtime, serverHistory);
     },
 
     getOpenApi,

@@ -1,10 +1,10 @@
+import { EngineWindow, type TimedValue } from './engineWindow.js';
 import { asFiniteNumber } from './format.js';
-import {
-  type EngineBinHistory,
-  type EngineWindowRequest,
-  emptyEngineBins,
-  type HistoryProvider,
-  type PathWindowSummary,
+import type {
+  EngineBinHistory,
+  EngineWindowRequest,
+  HistoryProvider,
+  PathWindowSummary,
 } from './history.js';
 import { discardBody, fetchWithTimeout, normalizeBaseUrl } from './http.js';
 
@@ -32,11 +32,6 @@ interface InfluxResult {
 interface InfluxResponse {
   error?: unknown;
   results?: unknown;
-}
-
-interface TimedValue {
-  timestamp: number;
-  value: number;
 }
 
 interface InfluxDBQueryLimits {
@@ -120,41 +115,6 @@ class EngineQueryBudget {
     if (this.samples > this.limits.engineMaxSamples) {
       throw new Error(INFLUXDB_ENGINE_BUDGET_ERROR);
     }
-  }
-}
-
-function binKey(request: EngineWindowRequest, rpmHz: number): string | null {
-  if (rpmHz < request.runningThresholdHz) return null;
-  for (const bin of request.bins) {
-    if (rpmHz < bin.maxHz) return bin.key;
-  }
-  return request.bins.at(-1)?.key ?? null;
-}
-
-// The newest sample at or before a timestamp, read off one ordered stream.
-// The engine merge walks the fuel and SOG streams in step with the RPM stream,
-// and both need the same preceding-sample ASOF match inside a freshness window.
-class AsofCursor {
-  private latest: TimedValue | null = null;
-
-  constructor(
-    private readonly iterator: AsyncIterator<TimedValue>,
-    private next: IteratorResult<TimedValue>,
-  ) {}
-
-  // Consume every sample at or before `timestamp`, keeping the newest.
-  async advanceTo(timestamp: number): Promise<void> {
-    while (!this.next.done && this.next.value.timestamp <= timestamp) {
-      this.latest = this.next.value;
-      this.next = await this.iterator.next();
-    }
-  }
-
-  // The newest consumed value, when it is no older than `windowMs` before
-  // `timestamp`.
-  valueWithin(timestamp: number, windowMs: number): number | null {
-    const latest = this.latest;
-    return latest && timestamp - latest.timestamp <= windowMs ? latest.value : null;
   }
 }
 
@@ -276,41 +236,22 @@ export class InfluxDBClient implements HistoryProvider {
 
       fuelIterator = this.rawSeries(request.fuelRatePath, fromMs, toMs, budget, querySignal);
       sogIterator = this.rawSeries(request.sogPath, fromMs, toMs, budget, querySignal);
-      const [firstFuel, firstSog] = await Promise.all([fuelIterator.next(), sogIterator.next()]);
-      const fuel = new AsofCursor(fuelIterator, firstFuel);
-      const sog = new AsofCursor(sogIterator, firstSog);
-
-      const out = emptyEngineBins(request);
-      const fuelTotals = new Map<string, number>();
-      const sogTotals = new Map<string, number>();
+      let [fuel, sog] = await Promise.all([fuelIterator.next(), sogIterator.next()]);
+      const window = new EngineWindow(request);
       while (!rpm.done) {
-        const rpmSample = rpm.value;
-        await fuel.advanceTo(rpmSample.timestamp);
-        await sog.advanceTo(rpmSample.timestamp);
-
-        const key = binKey(request, rpmSample.value);
+        const { timestamp, value } = rpm.value;
+        while (!fuel.done && fuel.value.timestamp <= timestamp) {
+          window.fuel = fuel.value;
+          fuel = await fuelIterator.next();
+        }
+        while (!sog.done && sog.value.timestamp <= timestamp) {
+          window.sog = sog.value;
+          sog = await sogIterator.next();
+        }
+        window.addRpm(timestamp, value);
         rpm = await rpmIterator.next();
-        if (!key) continue;
-        const stats = out.get(key);
-        if (!stats) continue;
-
-        const fuelRate = fuel.valueWithin(rpmSample.timestamp, request.joinWindowMs);
-        if (fuelRate != null) {
-          stats.fuelCount += 1;
-          fuelTotals.set(key, (fuelTotals.get(key) ?? 0) + fuelRate);
-        }
-        const speed = sog.valueWithin(rpmSample.timestamp, request.joinWindowMs);
-        if (speed != null) {
-          stats.sogCount += 1;
-          sogTotals.set(key, (sogTotals.get(key) ?? 0) + speed);
-        }
       }
-      for (const [key, stats] of out) {
-        stats.meanFuelRate =
-          stats.fuelCount > 0 ? (fuelTotals.get(key) ?? 0) / stats.fuelCount : null;
-        stats.meanSog = stats.sogCount > 0 ? (sogTotals.get(key) ?? 0) / stats.sogCount : null;
-      }
-      return out;
+      return window.result();
     } catch (err) {
       if (deadline.signal.aborted && !abortSignal?.aborted) {
         throw new Error(INFLUXDB_ENGINE_BUDGET_ERROR);

@@ -1,4 +1,5 @@
 import { build } from 'esbuild';
+import { backendExternals } from './scripts/repository.mjs';
 
 await build({
   entryPoints: ['src/index.ts'],
@@ -7,7 +8,7 @@ await build({
   target: 'node22',
   format: 'esm',
   outfile: 'dist/index.js',
-  external: ['@signalk/server-api'],
+  external: backendExternals,
   sourcemap: false,
   logLevel: 'info',
 });
