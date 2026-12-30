@@ -1,5 +1,6 @@
 import { chromium, expect } from '@playwright/test';
 import { id as fixtureId } from '../fixtures/history/provider.mjs';
+import { PLUGIN_HTTP_PREFIX, PLUGIN_ID } from '../src/core/paths.ts';
 import { readPackageJson } from './repository.mjs';
 
 // Checks the packed plugin inside a real, unsecured Signal K server: the server
@@ -13,7 +14,7 @@ if (!process.env.SIGNALK_URL) {
   throw new Error('Set SIGNALK_URL to the disposable Signal K server under test.');
 }
 const baseUrl = new URL(process.env.SIGNALK_URL);
-const remotePath = `/${packageJson.name}/remoteEntry.js`;
+const remotePath = `/${PLUGIN_ID}/remoteEntry.js`;
 const expectedUiVersion = packageJson.devDependencies['signalk-nearlcrews-ui'];
 const REQUEST_TIMEOUT_MS = 10_000;
 const MOUNT_TIMEOUT_MS = 30_000;
@@ -50,7 +51,7 @@ if (!plugins.some((plugin) => plugin.packageName === fixtureId && plugin.data?.e
 }
 
 // A provider can finish loading after Companion. Allow one recovery scan.
-const api = `/plugins/${packageJson.name}/api`;
+const api = `${PLUGIN_HTTP_PREFIX}/api`;
 await expect
   .poll(
     async () => {
@@ -88,10 +89,7 @@ try {
     if (new URL(response.url()).pathname === remotePath) remoteStatus = response.status();
   });
 
-  const pluginPage = new URL(
-    `/admin/#/serverConfiguration/plugins/${encodeURIComponent(packageJson.name)}`,
-    baseUrl,
-  );
+  const pluginPage = new URL(`/admin/#/serverConfiguration/plugins/${PLUGIN_ID}`, baseUrl);
   await page.goto(pluginPage.href, { waitUntil: 'domcontentloaded', timeout: MOUNT_TIMEOUT_MS });
   // The panel's own React tree, rendered through the host's React share.
   await page
