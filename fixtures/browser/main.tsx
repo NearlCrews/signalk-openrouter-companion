@@ -173,6 +173,13 @@ window.fetch = async (input, init): Promise<Response> => {
   if (path.endsWith('/openrouter/test') && init?.method === 'POST') {
     return jsonResponse({ totalTokens: 42, model: 'fixture/model' });
   }
+  if (path.endsWith('/signalk/test') && init?.method === 'POST') {
+    if (init.body != null) return jsonResponse({ error: 'Unexpected probe body' }, 400);
+    if (parameters.has('history-unavailable')) {
+      return jsonResponse({ ok: false, error: 'No Signal K history provider available' }, 503);
+    }
+    return jsonResponse({ ok: true });
+  }
   if (path.endsWith('/questdb/test') && init?.method === 'POST') {
     return jsonResponse({ ok: true, url: 'http://localhost:9000' });
   }

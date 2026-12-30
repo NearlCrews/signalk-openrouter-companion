@@ -6,6 +6,18 @@ All notable changes will be documented in this file. Format follows [Keep a Chan
 
 ## [Unreleased]
 
+<a id="v090"></a>
+
+## [0.9.0] - 2026-12-29
+
+### Added
+
+- Choose **Signal K server** as the history source for battery aging, engine
+  drift, and weather baselines. Companion reads the server's default history
+  provider and reconnects when it returns. Existing database settings and the
+  QuestDB default are unchanged.
+- Test the server's history provider from the configuration panel before saving.
+
 <a id="v083"></a>
 
 ## [0.8.3] - 2026-12-25
@@ -1925,7 +1937,9 @@ The changes were derived from a study of
   real tag, and 0.5.4 compares straight back to 0.5.2.
 -->
 
-[Unreleased]: https://github.com/NearlCrews/signalk-openrouter-companion/compare/v0.8.2...HEAD
+[Unreleased]: https://github.com/NearlCrews/signalk-openrouter-companion/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/NearlCrews/signalk-openrouter-companion/compare/v0.8.3...v0.9.0
+[0.8.3]: https://github.com/NearlCrews/signalk-openrouter-companion/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/NearlCrews/signalk-openrouter-companion/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/NearlCrews/signalk-openrouter-companion/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/NearlCrews/signalk-openrouter-companion/compare/v0.7.5...v0.8.0

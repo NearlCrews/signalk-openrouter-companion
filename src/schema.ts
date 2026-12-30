@@ -2,6 +2,7 @@ import type { BatteryEventKind } from './analyzers/Analyzer.js';
 import { ANALYZER_TITLES, type AnalyzerId } from './analyzers/ids.js';
 import { MAX_CALLS_PER_DAY_CEILING } from './callBudget.js';
 import { CRON_PRESETS } from './cronPresets.js';
+import { HISTORY_SOURCE_LABELS, HISTORY_SOURCES } from './historyConfig.js';
 import { SEVERITY_FLOOR_PRESETS } from './severityFloors.js';
 import {
   ANALYZER_BOUNDS,
@@ -401,8 +402,8 @@ function buildSchemaInner(): PluginSchema {
           source: {
             type: 'string',
             title: 'Provider',
-            enum: ['none', 'questdb', 'influxdb'],
-            enumNames: ['Disabled', 'QuestDB', 'InfluxDB'],
+            enum: [...HISTORY_SOURCES],
+            enumNames: HISTORY_SOURCES.map((source) => HISTORY_SOURCE_LABELS[source]),
             default: DEFAULT_OPTIONS.history.source,
           },
         },
@@ -410,6 +411,7 @@ function buildSchemaInner(): PluginSchema {
           source: {
             oneOf: [
               { properties: { source: { const: 'none' } } },
+              { properties: { source: { const: 'signalk' } } },
               {
                 properties: {
                   source: { const: 'questdb' },

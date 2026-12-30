@@ -3,6 +3,10 @@ import { readFileSync } from 'node:fs';
 // The repository root, whichever directory a script was started from.
 export const repositoryDir = new URL('../', import.meta.url);
 
+// Keep Temporal external so the plugin and server can use the same Instant
+// implementation when npm deduplicates the Signal K dependencies.
+export const backendExternals = ['@signalk/server-api', '@js-temporal/polyfill'];
+
 // The package manifest, read from the repository root.
 export function readPackageJson() {
   return JSON.parse(readFileSync(new URL('package.json', repositoryDir), 'utf8'));

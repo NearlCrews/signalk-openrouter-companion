@@ -65,6 +65,7 @@ All routes mount under `/plugins/signalk-openrouter-companion/api/*` via `regist
 | GET | `/api/status` | Live status snapshot for the panel |
 | POST | `/api/openrouter/test` | Probe the saved API key (exempt from daily budget, coalesced, 5 s cooldown) |
 | GET | `/api/openrouter/models` | Proxy to the OpenRouter models list (cached 1 h) |
+| POST | `/api/signalk/test` | Check the default Signal K history provider without database settings |
 | POST | `/api/questdb/test` | Probe a QuestDB URL |
 | POST | `/api/influxdb/test` | Probe an InfluxDB 1.x or 2.x InfluxQL endpoint |
 | POST | `/api/analyzers/:id/preview` | Build a saved request without publishing or spending a call |
@@ -100,6 +101,10 @@ npm run test:guards            # unit tests for scripts/guards.mjs
 ```
 
 The panel bundles exact-pinned `signalk-nearlcrews-ui` 0.15.0 and consumes host-provided React 19 and React DOM singletons via the share map exported from `signalk-nearlcrews-ui/federation`. Do not add `strictVersion` to those shares: Signal K Admin can register a lower React version string than it actually ships. Browser support requires native CSS `@scope`: Chromium or Edge 124+, Firefox 146+, or Safari 17.5+.
+
+The native history adapter calls `app.getHistoryApi()` and requests this vessel's recorded values without a resolution. It maps columns by path and reduces successive windows in timestamp order. It retries a window with a shorter range when it reaches the QuestDB raw row limit. A query that exceeds the time, row, or request budget fails without returning partial results.
+
+For the integration test, install the packed plugin and server in a fresh directory, then run `node fixtures/history/install.mjs /path/to/disposable-host` before starting that server. The fixture registers a history provider, enables Local mode, and supplies synthetic battery readings for the Aging preview. Use a fresh host for each run.
 
 The browser fixture defaults to port 4174 (override with `ORC_BROWSER_PORT`). Run `npm run screenshots` to regenerate the 1280 by 800 PNG App Store captures. `npm run test:integration` requires `SIGNALK_URL` pointing at a disposable Signal K server with security disabled; set `SIGNALK_BROWSER_CHANNEL` (for example `chrome`) to use a local browser channel.
 

@@ -114,6 +114,7 @@ describe('plugin REST API', () => {
         'POST /api/influxdb/test',
         'POST /api/openrouter/test',
         'POST /api/questdb/test',
+        'POST /api/signalk/test',
       ]);
     });
 
@@ -783,6 +784,48 @@ describe('plugin REST API', () => {
       const r = await callRoute(() => rt, 'get', '/api/openrouter/models');
       expect(r.status).toBe(502);
       expect(r.body).toMatchObject({ error: 'upstream HTTP 502' });
+    });
+  });
+
+  describe('/api/signalk/test handler', () => {
+    it('tests the server before configuration and ignores supplied credentials', async () => {
+      const getPaths = vi.fn().mockResolvedValue([]);
+      const plugin = createPlugin(
+        Object.assign(app, {
+          getHistoryApi: async () => ({ getPaths, getValues: vi.fn(), getContexts: vi.fn() }),
+        }) as never,
+      );
+      const { router, routes } = makeRecordingRouter();
+      plugin.registerWithRouter(router);
+      const response = await call(routes, 'post', '/api/signalk/test', {
+        body: { url: 'https://unrelated.invalid', password: 'unused' },
+      });
+      expect(response).toEqual({ status: 200, body: { ok: true } });
+      expect(getPaths).toHaveBeenCalledTimes(1);
+      expect(getPaths.mock.calls[0]?.[0]).toMatchObject({ context: 'vessels.self' });
+    });
+
+    it('reports an unavailable provider without exposing its error', async () => {
+      const { router, routes } = makeRecordingRouter();
+      const runtime = makePluginRuntime({});
+      const probe = vi.fn().mockRejectedValue(new Error('secret'));
+      registerApiRoutes(router, () => runtime, { probe });
+      const response = await call(routes, 'post', '/api/signalk/test');
+      expect(probe).toHaveBeenCalledWith(runtime.signal);
+      expect(response).toMatchObject({
+        status: 502,
+        body: { ok: false, error: expect.stringContaining('default history provider') },
+      });
+      expect(JSON.stringify(response.body)).not.toContain('secret');
+    });
+
+    it('reports a missing server API as unavailable', async () => {
+      const { router, routes } = makeRecordingRouter();
+      createPlugin(app as never).registerWithRouter(router);
+      expect(await call(routes, 'post', '/api/signalk/test')).toMatchObject({
+        status: 502,
+        body: { ok: false },
+      });
     });
   });
 

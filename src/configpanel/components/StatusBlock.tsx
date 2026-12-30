@@ -14,8 +14,9 @@ import {
   StatusIndicator,
   usePanelLocale,
 } from 'signalk-nearlcrews-ui';
+import { HISTORY_SOURCE_LABELS } from '../../historyConfig.js';
 import type { PanelStatus, TestResult } from '../types.js';
-import { formatUsd, HISTORY_SOURCE_LABELS } from '../utils.js';
+import { formatUsd } from '../utils.js';
 import { useControlHint } from './ControlHint.js';
 
 interface Props {

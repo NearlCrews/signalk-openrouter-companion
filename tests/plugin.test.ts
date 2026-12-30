@@ -338,6 +338,52 @@ describe('plugin lifecycle', () => {
     await plugin.stop();
   });
 
+  it('detaches and restores native history as the server provider changes', async () => {
+    vi.useFakeTimers();
+    let registered = true;
+    const getHistoryApi = vi.fn(async () => {
+      if (!registered) throw new Error('No default provider');
+      return { getPaths: async () => [], getValues: vi.fn(), getContexts: vi.fn() };
+    });
+    const plugin = createPlugin(Object.assign(app, { getHistoryApi }) as never);
+    const attach = vi.spyOn(TriggerRouter.prototype, 'setHistory');
+    const routes = new Map<string, (req: RouteRequest, res: RouteResponse) => unknown>();
+    plugin.registerWithRouter({
+      get: (path, handler) => routes.set(path, handler),
+      post: () => {},
+    });
+    const checkStatus = (reachable: boolean) => {
+      const json = vi.fn();
+      routes.get('/api/status')?.({}, { json, status: vi.fn(), send: vi.fn() });
+      expect(json).toHaveBeenCalledWith(
+        expect.objectContaining({ history: { source: 'signalk', reachable } }),
+      );
+    };
+    plugin.start(
+      { openrouter: { localOnly: true }, history: { source: 'signalk' } } as never,
+      () => {},
+    );
+    try {
+      await plugin._whenReady();
+      checkStatus(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(attach).toHaveBeenCalledTimes(1);
+      registered = false;
+      await vi.advanceTimersByTimeAsync(60_000);
+      checkStatus(false);
+      expect(attach).toHaveBeenLastCalledWith(null);
+      registered = true;
+      await vi.advanceTimersByTimeAsync(60_000);
+      checkStatus(true);
+      expect(attach).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'signalk' }));
+    } finally {
+      await plugin.stop();
+    }
+    const calls = getHistoryApi.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(getHistoryApi).toHaveBeenCalledTimes(calls);
+  });
+
   it('does not reconnect history after stop wins a recovery-probe race', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-05-10T12:00:00Z'));

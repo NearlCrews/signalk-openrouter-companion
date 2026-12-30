@@ -130,9 +130,6 @@ export interface TestResult {
   text: string;
 }
 
-// The selected history-provider probe result: a reachable URL or a failure.
-export type HistoryTestResult = { ok: true; url: string } | { ok: false; text: string };
-
 // The standard envelope every panel REST call resolves to.
 export interface FetchResult<T = unknown> {
   ok: boolean;

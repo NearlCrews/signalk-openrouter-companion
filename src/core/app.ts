@@ -1,9 +1,9 @@
-import type { ActionHandler } from '@signalk/server-api';
+import type { ActionHandler, history } from '@signalk/server-api';
 
 // The slice of the Signal K server's plugin API this plugin calls, declared
 // once. Structural rather than the full ServerAPI type, so a test harness can
 // supply exactly these members; each consumer takes the Pick it needs.
-export interface PluginApp {
+export interface PluginApp extends history.WithHistoryApi {
   streambundle: {
     getSelfBus(path: string): { onValue(cb: (v: unknown) => void): () => void };
     getAvailablePaths(): string[];

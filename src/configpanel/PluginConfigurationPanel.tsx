@@ -26,7 +26,7 @@ import { useOpenSections } from './hooks/useOpenSections.js';
 import { useProbe } from './hooks/useProbe.js';
 import { useSaveLifecycle } from './hooks/useSaveLifecycle.js';
 import { useStatus } from './hooks/useStatus.js';
-import type { AnalyzerUiState, HistoryTestResult, PanelConfig, TestResult } from './types.js';
+import type { AnalyzerUiState, PanelConfig, TestResult } from './types.js';
 import { HISTORY_URL_RULE, historyValidity, isPromptOverride } from './utils.js';
 
 interface Props {
@@ -99,7 +99,7 @@ function PanelContent({ configuration, save }: Props): ReactElement {
     useAnalyzerActions(announce, status?.analyzers);
   const sections = useOpenSections();
   const apiTest = useProbe<TestResult>();
-  const historyTest = useProbe<HistoryTestResult>();
+  const historyTest = useProbe<TestResult>();
 
   const [validationTarget, setValidationTarget] = useState<ValidationTarget | null>(null);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
@@ -157,7 +157,13 @@ function PanelContent({ configuration, save }: Props): ReactElement {
   const runHistoryTest = useCallback(async (): Promise<void> => {
     const source = history?.source ?? 'questdb';
     if (source === 'none') return;
-    const outcome = await runHistoryProbe(async (): Promise<HistoryTestResult> => {
+    const outcome = await runHistoryProbe(async (): Promise<TestResult> => {
+      if (source === 'signalk') {
+        const r = await fetchJson<{ ok: boolean }>('/signalk/test', { method: 'POST' });
+        return r.ok && r.body?.ok
+          ? { ok: true, text: 'Signal K history provider available' }
+          : { ok: false, text: errText(r) };
+      }
       const isInfluxDB = source === 'influxdb';
       const r = await fetchJson<{ ok?: boolean; url?: string; error?: string }>(
         isInfluxDB ? '/influxdb/test' : '/questdb/test',
@@ -177,13 +183,11 @@ function PanelContent({ configuration, save }: Props): ReactElement {
           ),
         },
       );
-      return r.body?.ok ? { ok: true, url: r.body.url ?? '' } : { ok: false, text: errText(r) };
+      return r.ok && r.body?.ok
+        ? { ok: true, text: `Reachable at ${r.body.url ?? ''}` }
+        : { ok: false, text: errText(r) };
     });
-    if (outcome) {
-      announce(
-        `History provider test: ${outcome.ok ? `Reachable at ${outcome.url}` : outcome.text}`,
-      );
-    }
+    if (outcome) announce(`History provider test: ${outcome.text}`);
   }, [runHistoryProbe, announce, history]);
 
   const handleSetEnabled = useCallback(

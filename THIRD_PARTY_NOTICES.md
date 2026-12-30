@@ -8,7 +8,7 @@ verify the committed copy still matches the installed tree.
 
 The configuration panel is a Module Federation remote, so the packages below
 are bundled into `public/*.mjs` and redistributed with this plugin, and the
-backend bundle `dist/index.js` inlines its runtime dependencies the same way.
+backend bundle `dist/index.js` inlines its bundled dependencies the same way.
 Their licenses follow.
 
 React and React DOM are supplied by the Signal K admin host as singletons and
